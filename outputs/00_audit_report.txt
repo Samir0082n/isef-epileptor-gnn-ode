@@ -1,0 +1,347 @@
+
+==============================================================================
+1. TOP-LEVEL BIDS INVENTORY & README
+==============================================================================
+Audited path: /Users/aylin2025/PycharmProjects/isef_epilepsy/data/ds004100_meta
+Top-level files (5): ['CHANGES', 'README', 'dataset_description.json', 'participants.json', 'participants.tsv']
+Top-level non-subject dirs (0): []
+Subject directories (`sub-*`): 58
+
+dataset_description.json:
+{
+  "Name": "HUP iEEG Epilepsy Dataset",
+  "BIDSVersion": "1.4.0",
+  "DatasetType": "raw",
+  "Authors": [
+    "John M. Bernabei",
+    "Adam Li",
+    "Andrew Y. Revell",
+    "Rachel J. Smith",
+    "Kristin M. Gunnarsdottir",
+    "Ian Z. Ong",
+    "Kathryn A. Davis",
+    "Nishant Sinha",
+    "Sridevi Sarma",
+    "Brian Litt"
+  ],
+  "DatasetDOI": "doi:10.18112/openneuro.ds004100.v1.1.3",
+  "License": "CC0"
+}
+
+--- README (2371 chars) ---
+<h1>HUP iEEG dataset</h1>
+
+This dataset was prepared for release as part of a manuscript by Bernabei & Li et al. (in preparation). A subset of the data has been featured in Kini & Bernabei et al., Brain (2019) [1], and Bernabei & Sinha et al., Brain (2022) [2]. 
+
+<h3>Dataset description</h3>
+These files contain de-identified patient data collected as part of surgical treatment for drug resistant epilepsy at the Hospital of the University of Pennsylvania. Each of the 58 subjects underwent intracranial EEG with subdural grid, strip, and depth electrodes (ECoG) or purely stereotactically-placed depth electrodes (SEEG). Each patient also underwent subsequent treatment with surgical resection or laser ablation. Electrophysiologic data for both interictal and ictal periods is available, as are electrode localizations in ICBM152 MNI space. Furthermore, clinically-determined seizure onset channels are provided, as are channels which overlap with the resection/ablation zone, which was rigorously determined by segmenting the resection cavity. 
+
+<h3>BIDS Conversion</h3>
+MNE-BIDS was used to convert the dataset into BIDS format. 
+
+<h3>References</h3>
+[1] Kini L.*, Bernabei J.M.*, Mikhail F., Hadar P., Shah P., Khambhati A., Oechsel K., Archer R., Boccanfuso J.A., Conrad E., Stein J., Das S., Kheder A., Lucas T.H., Davis K.A., Bassett D.S., Litt B., Virtual resection predicts surgical outcome for drug resistant epilepsy. Brain, 2019.
+
+[2] Bernabei J.M.*, Sinha N.*, Arnold T.C., Conrad E., Ong I., Pattnaik A.R., Stein J.M., Shinohara R.T., Lucas T.H., Bassett D.S., Davis K.A., Litt B., Normative intracranial EEG maps epileptogenic tissues in focal epilepsy. Brain, 2022
+
+[3] Appelhoff, S., Sanderson, M., Brooks, T., Vliet, M., Quentin, R., Holdgraf, C., Chaumon, M., Mikulan, E., Tavabi, K., Höchenberger, R., Welke, D., Brunner, C., Rockhill, A., Larson, E., Gramfort, A. and Jas, M. (2019). MNE-BIDS: Organizing electrophysiological data into the BIDS format and facilitating their analysis. Journal of Open Source Software 4: (1896). https://doi.org/10.21105/joss.01896
+
+[4] Holdgraf, C., Appelhoff, S., Bickel, S., Bouchard, K., D'Ambrosio, S., David, O., … Hermes, D. (2019). iEEG-BIDS, extending the Brain Imaging Data Structure specification to human intracranial electrophysiology. Scientific Data, 6, 102. https://doi.org/10.1038/s41597-019-0105-7
+
+==============================================================================
+2. PARTICIPANTS.TSV & CLINICAL METADATA AUDIT
+==============================================================================
+participants.json descriptions:
+{
+  "participant_id": {
+    "Description": "Unique participant identifier"
+  },
+  "age": {
+    "Description": "Age of the participant at time of testing",
+    "Units": "years"
+  },
+  "sex": {
+    "Description": "Biological sex of the participant",
+    "Levels": {
+      "F": "female",
+      "M": "male"
+    }
+  },
+  "hand": {
+    "Description": "Handedness of the participant",
+    "Levels": {
+      "R": "right",
+      "L": "left",
+      "A": "ambidextrous"
+    }
+  },
+  "outcome": {
+    "Description": "Seizure freedom outcome after surgery",
+    "Levels": {
+      "S": "successful surgery; seizure freedom",
+      "F": "failed surgery; recurring seizures",
+      "NR": "no resection/surgery"
+    }
+  },
+  "engel": {
+    "Description": "Engel surgical outcome after surgery",
+    "Levels": {
+      "1": "Free of disabling seizures",
+      "2": "Rare disabling seizures",
+      "3": "Worthwhile improvement",
+      "4": "No worthhwhile improvement"
+    }
+  },
+  "therapy": {
+    "Description": "Type of therapy employed",
+    "Levels": {
+      "ABLATION": "ablation therapy",
+      "RESECTION": "surgical resection",
+      "RNS": "responsive neurostimulation"
+    }
+  },
+  "implant": {
+    "Description": "Electrode implantation modality",
+    "Levels": {
+      "SEEG": "stereoelectroencephalography",
+      "ECOG": "electrocorticography"
+    }
+  },
+  "target": {
+    "Description": "Surgical target",
+    "Levels": {
+      "FRONTAL": "frontal lobe",
+      "TEMPORAL": "temporal lobe",
+      "FP": "frontal parietal lobe",
+      "PARIETAL": "parietal lobe",
+      "MFL": "medial frontal lobe",
+      "MTL": "medial temporal lobe",
+      "INSULAR": "insular lobe"
+    }
+  },
+  "lesion_status": {
+    "Description": "Lesion status on MRI",
+    "Levels": {
+      "LESIONAL": "lesional MRI",
+      "NON-LESIONAL": "non-lesional MRI"
+    }
+  },
+  "age_onset": {
+    "Description": "Age of the participant at time of onset of epilepsy",
+    "Units": "years"
+  }
+}
+
+participants.tsv shape: 58 rows x 11 columns
+All columns: ['participant_id', 'age', 'sex', 'hand', 'outcome', 'engel', 'therapy', 'implant', 'target', 'lesion_status', 'age_onset']
+ID column used: `participant_id` (unique=58)
+
+Column-by-column summary of participants.tsv:
+
+  * `participant_id`: non-null = 58/58, unique = 58
+    sample IDs: ['sub-HUP060', 'sub-HUP064', 'sub-HUP065', 'sub-HUP070', 'sub-HUP074']
+
+  * `age`: non-null = 58/58, unique = 33
+    numeric stats (n=58): min=16, median=33.5, max=59
+
+  * `sex`: non-null = 58/58, unique = 2
+    value_counts: {'F': 31, 'M': 27}
+
+  * `hand`: non-null = 43/58, unique = 2
+    value_counts: {'L': 26, 'R': 17, '<NA>': 15}
+
+  * `outcome`: non-null = 58/58, unique = 2
+    value_counts: {'S': 36, 'F': 22}
+
+  * `engel`: non-null = 58/58, unique = 8
+    value_counts: {'1A': 15, '3A': 13, '1B': 11, '1D': 8, '2A': 6, '1C': 2, '4A': 2, '2C': 1}
+
+  * `therapy`: non-null = 58/58, unique = 2
+    value_counts: {'ABLATION': 29, 'RESECTION': 29}
+
+  * `implant`: non-null = 58/58, unique = 2
+    value_counts: {'SEEG': 38, 'ECOG': 20}
+
+  * `target`: non-null = 58/58, unique = 7
+    value_counts: {'TEMPORAL': 25, 'MTL': 17, 'FRONTAL': 10, 'MFL': 2, 'INSULAR': 2, 'FP': 1, 'PARIETAL': 1}
+
+  * `lesion_status`: non-null = 57/58, unique = 2
+    value_counts: {'NON-LESIONAL': 30, 'LESIONAL': 27, '<NA>': 1}
+
+  * `age_onset`: non-null = 58/58, unique = 36
+    numeric stats (n=58): min=0, median=14.5, max=52
+
+==============================================================================
+3. SUBJECT DIRECTORIES, SESSIONS, MODALITIES & DERIVATIVES
+==============================================================================
+Total unique subjects (union of dirs and participants.tsv): 58
+In participants.tsv ONLY (no folder): []
+In folders ONLY (no participants.tsv row): []
+Sessions found (subject-level dir counts): {'ses-presurgery': 58}
+Modalities found (dir occurrences): {'ieeg': 58}
+Subjects with local `dwi/` folder: 0
+Subjects with local `anat/` folder: 0
+Non-modality files inside subject folders (58), sample:
+  - sub-HUP060/ses-presurgery/sub-HUP060_ses-presurgery_scans.tsv
+  - sub-HUP064/ses-presurgery/sub-HUP064_ses-presurgery_scans.tsv
+  - sub-HUP065/ses-presurgery/sub-HUP065_ses-presurgery_scans.tsv
+  - sub-HUP070/ses-presurgery/sub-HUP070_ses-presurgery_scans.tsv
+  - sub-HUP074/ses-presurgery/sub-HUP074_ses-presurgery_scans.tsv
+  - sub-HUP075/ses-presurgery/sub-HUP075_ses-presurgery_scans.tsv
+  - sub-HUP080/ses-presurgery/sub-HUP080_ses-presurgery_scans.tsv
+  - sub-HUP082/ses-presurgery/sub-HUP082_ses-presurgery_scans.tsv
+  - sub-HUP086/ses-presurgery/sub-HUP086_ses-presurgery_scans.tsv
+  - sub-HUP087/ses-presurgery/sub-HUP087_ses-presurgery_scans.tsv
+  - sub-HUP088/ses-presurgery/sub-HUP088_ses-presurgery_scans.tsv
+  - sub-HUP089/ses-presurgery/sub-HUP089_ses-presurgery_scans.tsv
+  - sub-HUP094/ses-presurgery/sub-HUP094_ses-presurgery_scans.tsv
+  - sub-HUP097/ses-presurgery/sub-HUP097_ses-presurgery_scans.tsv
+  - sub-HUP105/ses-presurgery/sub-HUP105_ses-presurgery_scans.tsv
+
+==============================================================================
+4. ELECTRODES (*_electrodes.tsv) & COORDSYSTEM (*_coordsystem.json)
+==============================================================================
+Found 58 *_electrodes.tsv files and 58 *_coordsystem.json files.
+
+All keys & value counts in *_coordsystem.json:
+  * iEEGCoordinateSystem: {'fsaverage': 58}
+  * iEEGCoordinateSystemDescription: {'Defined by FreeSurfer, the MRI (surface RAS) origin is at the center of a 256×256×256 mm^3 anisotropic volume (may not be in the center of the head).': 58}
+  * iEEGCoordinateUnits: {'m': 58}
+
+Subjects with *_electrodes.tsv: 58
+Total electrode rows: 7049 | Valid numeric (x,y,z): 6666
+Columns across *_electrodes.tsv (column: files_present | non_null_rows):
+  * `name`: 58/58 files | 7049 non-null rows
+  * `x`: 58/58 files | 6666 non-null rows
+  * `y`: 58/58 files | 6666 non-null rows
+  * `z`: 58/58 files | 6666 non-null rows
+  * `size`: 58/58 files | 0 non-null rows
+
+Coordinate range across valid rows:
+  x: min=-93.567, p5=-64.818, p50=-20.186, p95=60.717, max=87.597
+  y: min=-103.170, p5=-60.608, p50=-5.746, p95=44.495, max=72.691
+  z: min=-51.919, p5=-28.470, p50=4.569, p95=53.017, max=92.310
+  Per-file max(|coord|) min=40.666, median=82.276, max=103.170
+
+Extra categorical/metadata columns inside *_electrodes.tsv:
+  * `size` (1 unique): {'<NA>': 7049}
+
+==============================================================================
+5. CHANNELS (*_channels.tsv) & IEEG SIDECARS (*_ieeg.json)
+==============================================================================
+Found 326 *_channels.tsv files and 326 *_ieeg.json files.
+Columns across *_channels.tsv:
+  * `name`: 326/326 files
+  * `type`: 326/326 files
+  * `units`: 326/326 files
+  * `low_cutoff`: 326/326 files
+  * `high_cutoff`: 326/326 files
+  * `description`: 326/326 files
+  * `sampling_frequency`: 326/326 files
+  * `status`: 326/326 files
+  * `status_description`: 326/326 files
+  Value summary `description`: {'StereoEEG': 28011, 'Electrocorticography': 11231}
+  Value summary `high_cutoff`: {'256.0': 16850, '512.0': 11119, '250.0': 6508, '256': 2987, '128.0': 1778}
+  Value summary `low_cutoff`: {'0.0': 36255, '0': 2987}
+  Value summary `sampling_frequency`: {'512.0': 16850, '1024.0': 11119, '500.0': 6508, '512': 2987, '256.0': 1778}
+  Value summary `status`: {'good': 35889, 'bad': 3353}
+  Value summary `status_description`: {'<NA>': 33719, 'resect': 2344, 'soz': 1608, 'resect,soz': 1571}
+  Value summary `type`: {'SEEG': 28011, 'ECOG': 11231}
+  Value summary `units`: {'µV': 39242}
+
+Summary of *_ieeg.json keys:
+  * ECGChannelCount: {'0': 326}
+  * ECOGChannelCount: {'0': 217, '104': 13, '82': 12, '118': 12, '127': 12, '122': 7, '92': 7, '102': 7, '120': 7, '98': 6, '128': 6, '63': 5, ... (+4 more unique)}
+  * EEGChannelCount: {'0': 326}
+  * EMGChannelCount: {'0': 326}
+  * EOGChannelCount: {'0': 326}
+  * Manufacturer: {'n/a': 326}
+  * MiscChannelCount: {'0': 326}
+  * PowerLineFrequency: {'60': 326}
+  * RecordingType: {'continuous': 326}
+  * SEEGChannelCount: {'0': 109, '128': 19, '172': 15, '122': 14, '126': 14, '96': 12, '180': 12, '74': 7, '80': 7, '117': 7, '108': 7, '190': 7, ... (+19 more unique)}
+  * SamplingFrequency: {'512.0': 165, '1024.0': 76, '500.0': 69, '256.0': 16}
+  * SoftwareFilters: {'n/a': 326}
+  * TaskName: {'ictal': 213, 'interictal': 113}
+  * TriggerChannelCount: {'0': 326}
+  * iEEGReference: {'n/a': 326}
+  * RecordingDuration (sec, n=326): min=185.0, median=290.5, max=80769.0
+
+==============================================================================
+6. EVENTS (*_events.tsv) & SEIZURE LABELS
+==============================================================================
+Found 213 *_events.tsv files and 0 *_events.json files.
+Columns across *_events.tsv:
+  * `onset`: 213/213 files
+  * `duration`: 213/213 files
+  * `trial_type`: 213/213 files
+  * `value`: 213/213 files
+  * `sample`: 213/213 files
+
+Unique values in categorical/text columns of *_events.tsv (top 40):
+  * Column `trial_type` (2 unique values):
+      - 'sz onset': 213 rows across 57 subjects <-- [SZ_CANDIDATE]
+      - 'sz offset': 213 rows across 57 subjects <-- [SZ_CANDIDATE]
+  * Column `value` (2 unique values):
+      - '2': 213 rows across 57 subjects
+      - '1': 213 rows across 57 subjects
+
+Seizure-candidate rows detected: 426 rows across 57 subjects.
+  Valid numeric onset: 426/426
+  Duration > 0 count: 0 | Duration <= 0 or NA: 426
+
+Sample rows from *_events.tsv:
+
+  File: sub-HUP060/ses-presurgery/ieeg/sub-HUP060_ses-presurgery_task-ictal_acq-seeg_run-01_events.tsv
+  onset duration trial_type value sample
+  120.0      0.0   sz onset     2  60000
+317.998      0.0  sz offset     1 158999
+
+  File: sub-HUP060/ses-presurgery/ieeg/sub-HUP060_ses-presurgery_task-ictal_acq-seeg_run-02_events.tsv
+  onset duration trial_type value sample
+  120.0      0.0   sz onset     2  60000
+259.998      0.0  sz offset     1 129999
+
+  File: sub-HUP060/ses-presurgery/ieeg/sub-HUP060_ses-presurgery_task-ictal_acq-seeg_run-03_events.tsv
+       onset duration trial_type value sample
+       120.0      0.0   sz onset     2  30720
+553.99609375      0.0  sz offset     1 141823
+
+==============================================================================
+7. WHERE ARE SOZ, RESECTION & OUTCOME LABELS LOCATED?
+==============================================================================
+1) participants.tsv matching columns: ['age_onset', 'engel', 'lesion_status', 'outcome', 'target', 'therapy']
+2) *_electrodes.tsv matching columns: []
+3) *_channels.tsv matching columns: []
+4) *_events.tsv matching columns: ['onset']
+5) Other *.tsv files outside standard BIDS tables (0):
+
+==============================================================================
+8. OPTIONAL S3 RAW INVENTORY CHECK (NO FILES DOWNLOADED)
+==============================================================================
+File extensions across entire S3 dataset:
+  .tsv        :    656 files |    0.002 GB
+  .json       :    386 files |    0.000 GB
+  .edf        :    326 files |   18.513 GB
+  <no_ext>    :      5 files |    0.000 GB
+
+Raw iEEG data on S3: 58 subjects | per-subject MB: min=53.2, median=202.3, max=5421.2, total=18.51 GB
+Largest single iEEG file: 5056.9 MB (ds004100/sub-HUP132/ses-presurgery/ieeg/sub-HUP132_ses-presurgery_task-ictal_acq-seeg_run-02_ieeg.edf)
+Subjects with DWI NIfTI on S3: 0
+Subjects with Anat NIfTI on S3: 0
+
+==============================================================================
+9. PER-PATIENT COMPLETENESS & ELIGIBILITY SUMMARY
+==============================================================================
+Total subjects evaluated: 58
+  1) Has iEEG metadata (*_channels.tsv / *_ieeg.json): 58/58
+  2) Has valid 3D electrode coords + coordsystem:       58/58
+  3) Has >= 1 seizure-candidate event in *_events.tsv: 57/58
+  4) Has clinical outcome col (['outcome', 'engel']):       58/58
+  5) Has DWI (local or S3):                            0/58
+  6) Has Anat MRI (local or S3):                       0/58
+  ==> ELIGIBLE (iEEG + valid 3D coords + >=1 seizure): 57/58
+  ==> ELIGIBLE + OUTCOME:                              57/58
+
+Excluded / Incomplete subjects (1):
+  - sub-HUP165: no_seizure_events

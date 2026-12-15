@@ -1,0 +1,8 @@
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+.DS_Store
+data/
+*.pt
+outputs/lopo_folds*/
