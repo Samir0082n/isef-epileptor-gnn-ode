@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Phase 4 (v7 Final): Leak-Free Statistical Evaluation across all 56 LOPO folds.
-Saves outputs/05_eval_summary_v3.txt, outputs/05_eval_per_patient_v3.csv, outputs/05_eval_tables_v3.json.
+Phase 4 (v8.1 Final): Leak-Free Statistical Evaluation across all 56 LOPO folds.
+Uses honestly retrained connectome ablations (lopo_folds_v4_distance & lopo_folds_v4_random),
+evaluates Standard, Masked-SOZ, Masked-ROI (20mm), and pure Epileptor Virtual Resection.
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn.functional as F
 from scipy.stats import mannwhitneyu, wilcoxon
 from sklearn.metrics import average_precision_score, roc_auc_score
 
@@ -52,7 +52,7 @@ def safe_ap(y_true: np.ndarray, y_score: np.ndarray) -> float:
 
 
 def safe_corr(a: np.ndarray, b: np.ndarray) -> float:
-    if a.shape != b.shape or a.std() < 1e-8 or b.std() < 1e-8:
+    if a.shape != b.shape or a.size == 0 or a.std() < 1e-8 or b.std() < 1e-8:
         return float("nan")
     return float(np.corrcoef(a.ravel(), b.ravel())[0, 1])
 
@@ -77,8 +77,18 @@ def paired_wilcoxon_two_sided(a: np.ndarray, b: np.ndarray) -> float:
         return float("nan")
 
 
-def compute_ei_region(pt: dict, mask_soz: bool = False) -> np.ndarray:
-    obs = pt["good_mask"] & (~pt["soz_mask"]) if mask_soz else pt["good_mask"]
+def safe_mwu(g1: np.ndarray, g0: np.ndarray) -> float:
+    if len(g1) < 2 or len(g0) < 2:
+        return float("nan")
+    try:
+        _, p = mannwhitneyu(g1, g0, alternative="two-sided")
+        return float(p)
+    except Exception:
+        return float("nan")
+
+
+def compute_ei_region(pt: dict, mask_mode: str = "none") -> np.ndarray:
+    obs = T_MOD.build_obs_mask(pt, mask_mode=mask_mode, radius_mm=20.0)
     if not obs.any():
         return np.zeros(82, dtype=np.float32)
     ei_obs = pt["ei_scores"][obs]
@@ -96,12 +106,22 @@ def simulate_virtual_resection(
     resect_regions: torch.Tensor,
     is_hybrid: bool,
 ) -> float:
+    """
+    Counterfactual Virtual Resection:
+      - Zeroes structural connections to/from resect_regions and clamps resected x0 = -2.55.
+      - For HybridEpileptorODE, uses pure physical Epileptor bifurcation dynamics (use_residual=False)
+        with learned K so residual spread networks do not artificially saturate cured patients.
+      - Measures mean ictal excess activity over [0s, +55s] in the top-3 non-resected regions.
+    """
     w_vr = w_norm.clone()
     w_vr[resect_regions, :] = 0.0
     w_vr[:, resect_regions] = 0.0
     w_vr_keep = w_vr.clone()
 
-    model = model_cls(w_norm=w_vr.clone())
+    if is_hybrid:
+        model = model_cls(w_norm=w_vr.clone(), use_residual=False)
+    else:
+        model = model_cls(w_norm=w_vr.clone())
     model.load_state_dict(state_dict, strict=False)
     model.W.copy_(w_vr_keep)
     if is_hybrid:
@@ -110,60 +130,37 @@ def simulate_virtual_resection(
 
     x0_vr = x0_hat.clone().unsqueeze(0)
     x0_vr[:, resect_regions] = -2.55
-    x_init = torch.full((1, w_norm.shape[0]), -1.72)
-    z_init = torch.full((1, w_norm.shape[0]), 3.38)
+    x_init = torch.full((1, w_norm.shape[0]), M.X_PREICTAL_START)
+    z_init = torch.full((1, w_norm.shape[0]), M.Z_PREICTAL_START)
 
     with torch.no_grad():
         x_traj = model.integrate(x0_vr, x_init, z_init)
-        act = torch.sigmoid(2.8 * (x_traj[:, 0, :] + 1.35))
-        rest_act = float(torch.sigmoid(torch.tensor(2.8 * (-1.72 + 1.35))).item())
-        excess = torch.clamp(act - rest_act, min=0.0)
+        act = M.ictal_readout_activation(x_traj[:, 0, :])
+        excess = torch.clamp(act, min=0.0)
         non_res = ~resect_regions
         if not non_res.any():
             return 0.0
-        return float(excess[12:, non_res].max(dim=0).values.topk(min(3, int(non_res.sum()))).values.mean().item())
-
-
-def run_connectome_inference_ablation(
-    state_dict: dict,
-    w_variant: torch.Tensor,
-    pt: dict,
-    mask_soz: bool,
-    n_refine: int = 6,
-) -> torch.Tensor:
-    w_keep = w_variant.clone()
-    model = M.HybridEpileptorODE(w_norm=w_variant.clone(), use_residual=True, res_scale=0.18)
-    model.load_state_dict(state_dict, strict=False)
-    model.W.copy_(w_keep)
-    model.encoder.W.copy_(w_keep)
-    model.deg.copy_(w_keep.sum(dim=1))
-    model.eval()
-
-    obs_mask = pt["good_mask"].clone()
-    if mask_soz:
-        obs_mask = obs_mask & (~pt["soz_mask"])
-    g_obs = pt["G"][obs_mask]
-    env_list = [w[obs_mask] for w in pt["sz_wins"]]
-    x0_ref, _, _, _ = M.refine_x0_ode(model, env_list, g_obs, n_steps=n_refine, lr=0.03)
-    return x0_ref
+        return float(excess[13:, non_res].mean(dim=0).topk(min(3, int(non_res.sum()))).values.mean().item())
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate v7 LOPO folds.")
-    parser.add_argument("--fold-dir", type=str, default="./outputs/lopo_folds_v3")
-    parser.add_argument("--n-refine-ablation", type=int, default=6)
-    parser.add_argument("--top-k", type=int, default=15)
+    parser = argparse.ArgumentParser(description="Evaluate v8.1 LOPO folds + retrained connectome ablations.")
+    parser.add_argument("--fold-dir", type=str, default="./outputs/lopo_folds_v4")
+    parser.add_argument("--dist-dir", type=str, default="./outputs/lopo_folds_v4_distance")
+    parser.add_argument("--rand-dir", type=str, default="./outputs/lopo_folds_v4_random")
+    parser.add_argument("--top-k", type=int, default=0)
+    parser.add_argument("--min-mroi-contacts", type=int, default=5)
     args = parser.parse_args()
 
     torch.set_num_threads(2)
     atlas = torch.load("./data/atlas_connectome.pt", weights_only=False)
     dist_mm = atlas["dist_mm"].numpy()
     w_real = T_MOD.build_connectome_variant(atlas, "real", top_k=args.top_k, seed=42)
-    w_dist = T_MOD.build_connectome_variant(atlas, "distance", top_k=args.top_k, seed=42)
-    w_rand_list = [T_MOD.build_connectome_variant(atlas, "random", top_k=args.top_k, seed=100 + s) for s in range(3)]
 
     patients = T_MOD.load_cached_cohort(Path("./data/cache"))
     fold_dir = Path(args.fold_dir)
+    dist_dir = Path(args.dist_dir)
+    rand_dir = Path(args.rand_dir)
 
     rows: list[dict[str, Any]] = []
     lines: list[str] = []
@@ -172,9 +169,9 @@ def main() -> None:
         print(msg)
         lines.append(msg)
 
-    log("=" * 86)
-    log(f"PHASE 4 (v7 FINAL): FULL LOPO STATISTICAL EVALUATION ({fold_dir})")
-    log("=" * 86)
+    log("=" * 88)
+    log(f"PHASE 4 (v8.1 FINAL): FULL LOPO STATISTICAL EVALUATION ({fold_dir})")
+    log("=" * 88)
 
     for pt in patients:
         sub = pt["subject_id"]
@@ -200,25 +197,32 @@ def main() -> None:
         samp_r = pt["sampled_regions"].numpy()
 
         ei_c = pt["ei_scores"].numpy()
-        ei_r = compute_ei_region(pt, mask_soz=False)
-        ei_msk_r = compute_ei_region(pt, mask_soz=True)
+        ei_r = compute_ei_region(pt, "none")
+        ei_msk_r = compute_ei_region(pt, "soz_contacts")
+        ei_roi_r = compute_ei_region(pt, "soz_roi_20mm")
 
         vep_r = fold["vep_std"]["x0"].numpy()
         vep_c = fold["vep_std"]["contact_scores"].numpy()
         vep_msk_r = fold["vep_masked"]["x0"].numpy()
+        vep_roi_r = fold["vep_masked_roi"]["x0"].numpy()
 
         enc_r = fold["enc_std"]["x0_refined"].numpy()
         enc_c = fold["enc_std"]["contact_scores"].numpy()
         enc_msk_r = fold["enc_masked"]["x0_refined"].numpy()
+        enc_roi_r = fold["enc_masked_roi"]["x0_refined"].numpy()
 
         bb_r = fold["bb_std"]["x0_refined"].numpy()
         bb_c = fold["bb_std"]["contact_scores"].numpy()
         bb_msk_r = fold["bb_masked"]["x0_refined"].numpy()
+        bb_roi_r = fold["bb_masked_roi"]["x0_refined"].numpy()
 
         hyb_r = fold["hyb_std"]["x0_refined"].numpy()
         hyb_amort_r = fold["hyb_std"]["x0_amortized"].numpy()
         hyb_c = fold["hyb_std"]["contact_scores"].numpy()
         hyb_msk_r = fold["hyb_masked"]["x0_refined"].numpy()
+        hyb_roi_r = fold["hyb_masked_roi"]["x0_refined"].numpy()
+        n_mroi_ch = int(fold["hyb_masked_roi"]["n_obs_contacts"])
+        mroi_valid = n_mroi_ch >= args.min_mroi_contacts
 
         yh_hyb = fold["hyb_std"]["y_hat_sz0"].numpy()
         y_obs0 = M.downsample_target(pt["sz_wins"][0][pt["good_mask"]], target_t=yh_hyb.shape[0]).numpy()
@@ -260,23 +264,24 @@ def main() -> None:
             fold["bb_std"]["x0_refined"], res_r_t, is_hybrid=False
         )
 
-        hyb_x0_dist = run_connectome_inference_ablation(
-            fold["hybrid_state_dict"], w_dist, pt, mask_soz=False, n_refine=args.n_refine_ablation
-        ).numpy()
-        hyb_msk_x0_dist = run_connectome_inference_ablation(
-            fold["hybrid_state_dict"], w_dist, pt, mask_soz=True, n_refine=args.n_refine_ablation
-        ).numpy()
+        dist_p = dist_dir / f"fold_{sub}.pt"
+        rand_p = rand_dir / f"fold_{sub}.pt"
 
-        rand_aucs, rand_msk_aucs = [], []
-        for wr in w_rand_list:
-            xr = run_connectome_inference_ablation(
-                fold["hybrid_state_dict"], wr, pt, mask_soz=False, n_refine=args.n_refine_ablation
-            ).numpy()
-            xrm = run_connectome_inference_ablation(
-                fold["hybrid_state_dict"], wr, pt, mask_soz=True, n_refine=args.n_refine_ablation
-            ).numpy()
-            rand_aucs.append(safe_auc(soz_r, xr))
-            rand_msk_aucs.append(safe_auc(soz_r, xrm))
+        if dist_p.exists():
+            fd = torch.load(dist_p, weights_only=False)
+            d_std = safe_auc(soz_r, fd["hyb_std"]["x0_refined"].numpy())
+            d_msk = safe_auc(soz_r, fd["hyb_masked"]["x0_refined"].numpy())
+            d_roi = safe_auc(soz_r, fd["hyb_masked_roi"]["x0_refined"].numpy()) if mroi_valid else float("nan")
+        else:
+            d_std = d_msk = d_roi = float("nan")
+
+        if rand_p.exists():
+            fr = torch.load(rand_p, weights_only=False)
+            r_std = safe_auc(soz_r, fr["hyb_std"]["x0_refined"].numpy())
+            r_msk = safe_auc(soz_r, fr["hyb_masked"]["x0_refined"].numpy())
+            r_roi = safe_auc(soz_r, fr["hyb_masked_roi"]["x0_refined"].numpy()) if mroi_valid else float("nan")
+        else:
+            r_std = r_msk = r_roi = float("nan")
 
         row = {
             "subject_id": sub,
@@ -289,6 +294,8 @@ def main() -> None:
             "target": target,
             "lobe_group": lobe_group,
             "gt_soz_frac_res": gt_soz_frac_res,
+            "n_mroi_contacts": n_mroi_ch,
+            "mroi_valid": mroi_valid,
             "hyb_wave_corr": hyb_corr,
             "bb_wave_corr": bb_corr,
             "vep_wave_corr": vep_corr,
@@ -301,12 +308,14 @@ def main() -> None:
             "BB_reg_auc": safe_auc(soz_r, bb_r), "BB_reg_ap": safe_ap(soz_r, bb_r),
             "BB_reg_p3": precision_at_k(soz_r, bb_r, 3), "BB_reg_p5": precision_at_k(soz_r, bb_r, 5),
             "Hyb_amort_auc": safe_auc(soz_r, hyb_amort_r),
+            "Hyb_amort_ap": safe_ap(soz_r, hyb_amort_r),
             "Hyb_reg_auc": safe_auc(soz_r, hyb_r), "Hyb_reg_ap": safe_ap(soz_r, hyb_r),
             "Hyb_reg_p3": precision_at_k(soz_r, hyb_r, 3), "Hyb_reg_p5": precision_at_k(soz_r, hyb_r, 5),
             "EI_imp_auc": safe_auc(soz_r[samp_r], ei_r[samp_r]),
             "VEP_imp_auc": safe_auc(soz_r[samp_r], vep_r[samp_r]),
             "Enc_imp_auc": safe_auc(soz_r[samp_r], enc_r[samp_r]),
             "BB_imp_auc": safe_auc(soz_r[samp_r], bb_r[samp_r]),
+            "Hyb_amort_imp_auc": safe_auc(soz_r[samp_r], hyb_amort_r[samp_r]),
             "Hyb_imp_auc": safe_auc(soz_r[samp_r], hyb_r[samp_r]),
             "EI_cnt_auc": safe_auc(soz_c[good], ei_c[good]), "EI_cnt_ap": safe_ap(soz_c[good], ei_c[good]),
             "VEP_cnt_auc": safe_auc(soz_c[good], vep_c[good]), "VEP_cnt_ap": safe_ap(soz_c[good], vep_c[good]),
@@ -318,10 +327,22 @@ def main() -> None:
             "Enc_msk_auc": safe_auc(soz_r, enc_msk_r), "Enc_msk_ap": safe_ap(soz_r, enc_msk_r),
             "BB_msk_auc": safe_auc(soz_r, bb_msk_r), "BB_msk_ap": safe_ap(soz_r, bb_msk_r),
             "Hyb_msk_auc": safe_auc(soz_r, hyb_msk_r), "Hyb_msk_ap": safe_ap(soz_r, hyb_msk_r),
-            "Hyb_dist_auc": safe_auc(soz_r, hyb_x0_dist),
-            "Hyb_dist_msk_auc": safe_auc(soz_r, hyb_msk_x0_dist),
-            "Hyb_rand_auc": float(np.nanmean(rand_aucs)),
-            "Hyb_rand_msk_auc": float(np.nanmean(rand_msk_aucs)),
+            "EI_mroi_auc": safe_auc(soz_r, ei_roi_r) if mroi_valid else float("nan"),
+            "EI_mroi_ap": safe_ap(soz_r, ei_roi_r) if mroi_valid else float("nan"),
+            "VEP_mroi_auc": safe_auc(soz_r, vep_roi_r) if mroi_valid else float("nan"),
+            "VEP_mroi_ap": safe_ap(soz_r, vep_roi_r) if mroi_valid else float("nan"),
+            "Enc_mroi_auc": safe_auc(soz_r, enc_roi_r) if mroi_valid else float("nan"),
+            "Enc_mroi_ap": safe_ap(soz_r, enc_roi_r) if mroi_valid else float("nan"),
+            "BB_mroi_auc": safe_auc(soz_r, bb_roi_r) if mroi_valid else float("nan"),
+            "BB_mroi_ap": safe_ap(soz_r, bb_roi_r) if mroi_valid else float("nan"),
+            "Hyb_mroi_auc": safe_auc(soz_r, hyb_roi_r) if mroi_valid else float("nan"),
+            "Hyb_mroi_ap": safe_ap(soz_r, hyb_roi_r) if mroi_valid else float("nan"),
+            "Hyb_dist_auc": d_std,
+            "Hyb_dist_msk_auc": d_msk,
+            "Hyb_dist_mroi_auc": d_roi,
+            "Hyb_rand_auc": r_std,
+            "Hyb_rand_msk_auc": r_msk,
+            "Hyb_rand_mroi_auc": r_roi,
             "Hyb_resid_max": sb_hyb["resid_max"],
             "Hyb_resid_top3": sb_hyb["resid_top3"],
             "Hyb_resid_excess": sb_hyb["resid_excess"],
@@ -341,11 +362,19 @@ def main() -> None:
     if df.empty:
         raise SystemExit(f"No fold_*.pt files found in {fold_dir}")
 
-    log(f"Evaluated folds: N={len(df)}")
+    log(f"Evaluated folds: N={len(df)} | Valid Masked-ROI (>= {args.min_mroi_contacts} ch): {int(df['mroi_valid'].sum())}/{len(df)}")
     p_wave_bb = paired_wilcoxon_two_sided(df["hyb_wave_corr"].to_numpy(), df["bb_wave_corr"].to_numpy())
+    p_wave_vep = paired_wilcoxon_two_sided(df["hyb_wave_corr"].to_numpy(), df["vep_wave_corr"].to_numpy())
     log(
         f"Waveform corr(y_hat, y_obs) | Hybrid={df['hyb_wave_corr'].mean():.3f} (med={df['hyb_wave_corr'].median():.3f}), "
-        f"BlackBox={df['bb_wave_corr'].mean():.3f}, PureVEP={df['vep_wave_corr'].mean():.3f} | p(Hyb>BB)={p_wave_bb:.2e}"
+        f"BlackBox={df['bb_wave_corr'].mean():.3f}, PureVEP={df['vep_wave_corr'].mean():.3f} "
+        f"| p(Hyb>BB)={p_wave_bb:.2e}, p(Hyb>VEP)={p_wave_vep:.2e}"
+    )
+
+    p_ref = paired_wilcoxon_two_sided(df["Hyb_reg_auc"].to_numpy(), df["Hyb_amort_auc"].to_numpy())
+    log(
+        f"ODE Refinement Effect       | Amortized={df['Hyb_amort_auc'].mean():.3f} (Imp={df['Hyb_amort_imp_auc'].mean():.3f}) "
+        f"-> Refined={df['Hyb_reg_auc'].mean():.3f} (Imp={df['Hyb_imp_auc'].mean():.3f}) | p_2sided={p_ref:.3e}"
     )
 
     def summarize_cohort(sub_df: pd.DataFrame, label: str) -> dict[str, Any]:
@@ -385,12 +414,12 @@ def main() -> None:
     tables["ecog"] = summarize_cohort(df[df["implant"] == "ECOG"], "1C. ECoG COHORT")
     tables["engel1"] = summarize_cohort(df[df["outcome"] == "S"], "1D. ENGEL I COHORT")
 
-    log("\n" + "=" * 86)
+    log("\n" + "=" * 88)
     log("2. SURGICAL OUTCOME PREDICTION (ENGEL I / 1A vs II-IV / III-IV)")
-    log("=" * 86)
+    log("=" * 88)
     log(
         f"Dataset ground-truth SOZ resected fraction: Engel_I={df[df['outcome']=='S']['gt_soz_frac_res'].mean():.3f} "
-        f"vs Fail={df[df['outcome']=='F']['gt_soz_frac_res'].mean():.3f} (selective laser ablations overlap limit)"
+        f"vs Fail={df[df['outcome']=='F']['gt_soz_frac_res'].mean():.3f}"
     )
     for cname, sub_s, y_col in [
         ("Engel I vs II-IV", df, "engel_fail_24"),
@@ -415,12 +444,12 @@ def main() -> None:
             auc = safe_auc(y_out[valid], s_vals[valid])
             g0 = s_vals[valid & (y_out == 0)]
             g1 = s_vals[valid & (y_out == 1)]
-            _, p_2s = mannwhitneyu(g1, g0, alternative="two-sided")
+            p_2s = safe_mwu(g1, g0)
             log(f"  {mlabel:40s}: AUROC={auc:.3f} | Engel_I={g0.mean():.3f} vs Fail={g1.mean():.3f} | p_2sided={p_2s:.4f}")
 
-    log("\n" + "=" * 86)
-    log("3. KEY STRESS TEST: MASKED-SOZ (ALL SOZ CONTACTS ZEROED AT INFERENCE)")
-    log("=" * 86)
+    log("\n" + "=" * 88)
+    log("3A. STRESS TEST 1: MASKED-SOZ (ONLY SOZ CONTACTS ZEROED AT INFERENCE)")
+    log("=" * 88)
     for lbl, sub_m in [("Engel I Cohort", df[df["outcome"] == "S"]), ("Full Cohort", df)]:
         log(f"\n--- {lbl} (N={len(sub_m)}) ---")
         hyb_m_arr = sub_m["Hyb_msk_auc"].to_numpy()
@@ -438,53 +467,83 @@ def main() -> None:
             p_str = f" | p={pv:.2e}" if not np.isnan(pv) else ""
             log(f"  {mname:22s}: Std={s_m:.3f} -> Masked={m_m:.3f}+/-{m_s:.3f} [{m_lo:.3f},{m_hi:.3f}] (Delta={m_m - s_m:+.3f}) | AUPRC={ap_m:.3f}{p_str}")
 
-    log("\n" + "=" * 86)
-    log("4. ABLATIONS: CONNECTOME W vs DISTANCE vs RANDOM & TEMPORAL vs EXTRATEMPORAL")
-    log("=" * 86)
-    log("\n--- 4A. Connectome Perturbation Ablation ---")
-    for lbl, col in [
-        ("Real HCP Connectome (Std)", "Hyb_reg_auc"),
-        ("Distance Matrix W_dist (Std)", "Hyb_dist_auc"),
-        ("Random Graph W_rand (Std)", "Hyb_rand_auc"),
-        ("Real HCP Connectome (Masked-SOZ)", "Hyb_msk_auc"),
-        ("Distance Matrix W_dist (Masked-SOZ)", "Hyb_dist_msk_auc"),
-        ("Random Graph W_rand (Masked-SOZ)", "Hyb_rand_msk_auc"),
+    log("\n" + "=" * 88)
+    log("3B. STRESS TEST 2: MASKED-ROI (ALL SOZ-ROI & 20MM NEIGHBOR CONTACTS ZEROED)")
+    log("=" * 88)
+    df_roi = df[df["mroi_valid"]]
+    for lbl, sub_m in [("Engel I Cohort", df_roi[df_roi["outcome"] == "S"]), ("Full Cohort", df_roi)]:
+        log(f"\n--- {lbl} (N={len(sub_m)}) ---")
+        hyb_m_arr = sub_m["Hyb_mroi_auc"].to_numpy()
+        for mname, std_col, msk_col, ap_col in [
+            ("EI (remaining -> G^T)", "EI_reg_auc", "EI_mroi_auc", "EI_mroi_ap"),
+            ("Pure VEP", "VEP_reg_auc", "VEP_mroi_auc", "VEP_mroi_ap"),
+            ("EncoderOnly GNN", "Enc_reg_auc", "Enc_mroi_auc", "Enc_mroi_ap"),
+            ("BlackBox ODE", "BB_reg_auc", "BB_mroi_auc", "BB_mroi_ap"),
+            ("Hybrid ODE (Ours)", "Hyb_reg_auc", "Hyb_mroi_auc", "Hyb_mroi_ap"),
+        ]:
+            s_m, _, _, _ = bootstrap_ci(sub_m[std_col].to_numpy())
+            m_m, m_s, m_lo, m_hi = bootstrap_ci(sub_m[msk_col].to_numpy())
+            ap_m, _, _, _ = bootstrap_ci(sub_m[ap_col].to_numpy())
+            pv = paired_wilcoxon_two_sided(hyb_m_arr, sub_m[msk_col].to_numpy()) if mname != "Hybrid ODE (Ours)" else np.nan
+            p_str = f" | p={pv:.2e}" if not np.isnan(pv) else ""
+            log(f"  {mname:22s}: Std={s_m:.3f} -> MaskedROI={m_m:.3f}+/-{m_s:.3f} [{m_lo:.3f},{m_hi:.3f}] (Delta={m_m - s_m:+.3f}) | AUPRC={ap_m:.3f}{p_str}")
+
+    log("\n" + "=" * 88)
+    log("4. RETRAINED ABLATIONS: CONNECTOME W vs DISTANCE vs RANDOM & TEMPORAL vs EXTRATEMPORAL")
+    log("=" * 88)
+    log("\n--- 4A. Honestly Retrained Connectome Ablation ---")
+    for lbl, col, ref_col in [
+        ("Real HCP Connectome (Std)", "Hyb_reg_auc", None),
+        ("Distance Matrix W_dist (Std)", "Hyb_dist_auc", "Hyb_reg_auc"),
+        ("Random Graph W_rand (Std)", "Hyb_rand_auc", "Hyb_reg_auc"),
+        ("Real HCP Connectome (Masked-SOZ)", "Hyb_msk_auc", None),
+        ("Distance Matrix W_dist (Masked-SOZ)", "Hyb_dist_msk_auc", "Hyb_msk_auc"),
+        ("Random Graph W_rand (Masked-SOZ)", "Hyb_rand_msk_auc", "Hyb_msk_auc"),
+        ("Real HCP Connectome (Masked-ROI 20mm)", "Hyb_mroi_auc", None),
+        ("Distance Matrix W_dist (Masked-ROI)", "Hyb_dist_mroi_auc", "Hyb_mroi_auc"),
+        ("Random Graph W_rand (Masked-ROI)", "Hyb_rand_mroi_auc", "Hyb_mroi_auc"),
     ]:
         m, s, lo, hi = bootstrap_ci(df[col].to_numpy())
-        log(f"  {lbl:38s}: AUROC={m:.3f}+/-{s:.3f} [{lo:.3f},{hi:.3f}]")
+        p_str = ""
+        if ref_col is not None:
+            pv = paired_wilcoxon_two_sided(df[ref_col].to_numpy(), df[col].to_numpy())
+            if not np.isnan(pv):
+                p_str = f" | p_vs_real={pv:.3e}"
+        log(f"  {lbl:40s}: AUROC={m:.3f}+/-{s:.3f} [{lo:.3f},{hi:.3f}]{p_str}")
 
     log("\n--- 4B. Temporal/MTL vs Extratemporal ---")
     for lobe in ["Temporal", "Extratemporal"]:
         sub_l = df[df["lobe_group"] == lobe]
         log(f"\n  [{lobe} (N={len(sub_l)})]")
-        for mname, col, mcol, p3col in [
-            ("EI", "EI_reg_auc", "EI_msk_auc", "EI_reg_p3"),
-            ("Pure VEP", "VEP_reg_auc", "VEP_msk_auc", "VEP_reg_p3"),
-            ("EncoderOnly GNN", "Enc_reg_auc", "Enc_msk_auc", "Enc_reg_p3"),
-            ("BlackBox ODE", "BB_reg_auc", "BB_msk_auc", "BB_reg_p3"),
-            ("Hybrid ODE (Ours)", "Hyb_reg_auc", "Hyb_msk_auc", "Hyb_reg_p3"),
+        for mname, col, mcol, rcol, p3col in [
+            ("EI", "EI_reg_auc", "EI_msk_auc", "EI_mroi_auc", "EI_reg_p3"),
+            ("Pure VEP", "VEP_reg_auc", "VEP_msk_auc", "VEP_mroi_auc", "VEP_reg_p3"),
+            ("EncoderOnly GNN", "Enc_reg_auc", "Enc_msk_auc", "Enc_mroi_auc", "Enc_reg_p3"),
+            ("BlackBox ODE", "BB_reg_auc", "BB_msk_auc", "BB_mroi_auc", "BB_reg_p3"),
+            ("Hybrid ODE (Ours)", "Hyb_reg_auc", "Hyb_msk_auc", "Hyb_mroi_auc", "Hyb_reg_p3"),
         ]:
             m, s, _, _ = bootstrap_ci(sub_l[col].to_numpy())
             mm, ms, _, _ = bootstrap_ci(sub_l[mcol].to_numpy())
+            mr, mrs, _, _ = bootstrap_ci(sub_l[rcol].to_numpy())
             p3 = sub_l[p3col].mean()
-            log(f"    {mname:18s}: Std={m:.3f}+/-{s:.3f} (P@3={p3:.3f}) | Masked={mm:.3f}+/-{ms:.3f}")
+            log(f"    {mname:18s}: Std={m:.3f}+/-{s:.3f} (P@3={p3:.3f}) | MaskedSOZ={mm:.3f} | MaskedROI={mr:.3f}")
 
-    log("\n" + "=" * 86)
+    log("\n" + "=" * 88)
     log("5. TOP CASE STUDY CANDIDATES FOR STEP 7 FIGURES (ENGEL I vs ENGEL III-IV)")
-    log("=" * 86)
+    log("=" * 88)
     cols_show = ["subject_id", "implant", "engel", "target", "Hyb_reg_auc", "hyb_wave_corr", "Hyb_vr_resid", "Hyb_max_far_x0", "Hyb_n_above_far"]
-    e1_best = df[(df["outcome"] == "S") & (df["hyb_wave_corr"] > 0.60)].sort_values(["Hyb_reg_auc", "Hyb_vr_resid"], ascending=[False, True]).head(5)
-    e34_best = df[(df["engel_fail_34"] == 1)].sort_values(["Hyb_reg_auc", "Hyb_n_above_far", "Hyb_max_far_x0"], ascending=[False, False, False]).head(5)
-    log("\n  [Top Engel I Candidates (clean resection + strong wave fit)]")
+    e1_best = df[(df["outcome"] == "S") & (df["hyb_wave_corr"] > 0.50)].sort_values(["Hyb_reg_auc", "Hyb_vr_resid", "hyb_wave_corr"], ascending=[False, True, False]).head(5)
+    e34_best = df[(df["engel_fail_34"] == 1)].sort_values(["Hyb_reg_auc", "Hyb_vr_resid", "Hyb_n_above_far"], ascending=[False, False, False]).head(5)
+    log("\n  [Top Engel I Candidates (clean resection + low VR + strong wave fit)]")
     log(e1_best[cols_show].to_string(index=False))
-    log("\n  [Top Engel III-IV Candidates (non-resected distant focus highlighted)]")
+    log("\n  [Top Engel III-IV Candidates (non-resected distant focus + high VR)]")
     log(e34_best[cols_show].to_string(index=False))
 
     out_dir = Path("./outputs")
-    df.to_csv(out_dir / "05_eval_per_patient_v3.csv", index=False)
-    (out_dir / "05_eval_summary_v3.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (out_dir / "05_eval_tables_v3.json").write_text(json.dumps(tables, indent=2), encoding="utf-8")
-    print(f"\n[SAVED] outputs/05_eval_summary_v3.txt, outputs/05_eval_per_patient_v3.csv")
+    df.to_csv(out_dir / "05_eval_per_patient_v4.csv", index=False)
+    (out_dir / "05_eval_summary_v4.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out_dir / "05_eval_tables_v4.json").write_text(json.dumps(tables, indent=2), encoding="utf-8")
+    print(f"\n[SAVED] outputs/05_eval_summary_v4.txt, outputs/05_eval_per_patient_v4.csv, outputs/05_eval_tables_v4.json")
 
 
 if __name__ == "__main__":

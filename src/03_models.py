@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Phase 3A (v7 - Physiological Coupling K=10 + Focal Skip Head + Non-Oversmoothing 1-hop GNN):
-  - 14 fine-grained onset/lead-lag features + 1 Hz Conv1d
-  - 1-hop GNN + direct focal skip connection [h, h0] -> head_x0 (prevents peak blurring)
-  - Epileptor coupling K initialized at 10.0 so waves propagate along W without faking x0 > -2.06 in neighbors
+Phase 3A (v9.1 - Phase-Aligned 1-Cycle Epileptor + Propagating g_res + Onset-Focused ODE Refine):
+  - Pre-ictal nullcline start (-1.72, 3.28), tau_0 ~ 22.5, t_span=(0, 15), RK2 49 steps (dt=0.306 -> 50 pts)
+  - Coupling K bounded in (0.5, 4.5) below source-sink lock limit (~6.1)
+  - Expressive connectome propagation g_res (res_scale_z=1.50) so Non-SOZ recruits along W without raising x0 > -2.06
+  - Flexible gain_scale (>= 0.25) for low-amplitude seizures (e.g. sub-HUP117)
+  - Onset-weighted test-time ODE refine (3x on [-5s, +22s], low_snr < 0.35 guard, anchor=2.2)
 """
 
 from __future__ import annotations
@@ -14,26 +16,49 @@ import torch.nn.functional as F
 
 
 X0_CRIT = -2.06
+X_REST_HEALTHY = -1.61
+X_PREICTAL_START = -1.72
+Z_PREICTAL_START = 3.28
+BASE_ACT_REST = float(torch.sigmoid(torch.tensor(5.0 * (X_REST_HEALTHY + 1.15))).item())
 
 
-def extract_seizure_window(sz_dict: dict, target_len: int = 150) -> torch.Tensor:
+def ictal_readout_activation(x: torch.Tensor) -> torch.Tensor:
+    return torch.sigmoid(5.0 * (x + 1.15)) - BASE_ACT_REST
+
+
+def extract_seizure_window(
+    sz_dict: dict,
+    pre_s: float = 20.0,
+    post_s: float = 55.0,
+    target_fs: float = 2.0,
+) -> torch.Tensor:
+    """Extracts [N_c, 150] window [-20s, +55s] at target_fs=2.0 Hz regardless of original fs_env."""
     env = sz_dict["env"].float()
     times = sz_dict["times"].float() - float(sz_dict["onset_rel_s"])
-    idx0 = int(torch.argmin(torch.abs(times - (-20.0))).item())
-    end = idx0 + target_len
-    if end <= env.shape[1]:
-        return env[:, idx0:end].contiguous()
+    target_len = int(round((pre_s + post_s) * target_fs))
+    if env.shape[0] == 0:
+        return torch.zeros((0, target_len), dtype=torch.float32)
 
-    avail = env[:, idx0:]
-    pad_len = target_len - avail.shape[1]
-    if avail.shape[1] == 0:
-        return env[:, -target_len:].contiguous()
-    last = avail[:, -1:].expand(-1, pad_len)
-    return torch.cat([avail, last], dim=1).contiguous()
+    idx0 = int(torch.argmin(torch.abs(times - (-pre_s))).item())
+    idx1 = int(torch.argmin(torch.abs(times - post_s)).item())
+    if idx1 <= idx0 + 2:
+        seg = env[:, idx0:]
+    else:
+        seg = env[:, idx0:idx1]
+
+    if seg.shape[1] == 0:
+        seg = env[:, -min(target_len, env.shape[1]):]
+
+    if seg.shape[1] != target_len:
+        seg = F.interpolate(seg.unsqueeze(1), size=target_len, mode="linear", align_corners=True).squeeze(1)
+    return seg.contiguous()
 
 
 def extract_physio_features(env: torch.Tensor) -> torch.Tensor:
-    """14 fine onset & propagation lead-lag descriptors [N_c, 14] strictly from 2 Hz env."""
+    """14 onset & propagation lead-lag descriptors [N_c, 14] on standardized 150-step (2 Hz, [-20s,+55s]) window."""
+    if env.shape[0] == 0:
+        return torch.zeros((0, 14), device=env.device, dtype=env.dtype)
+
     f0 = env[:, :32].mean(dim=1)
     f1 = env[:, 36:44].mean(dim=1)
     f2 = env[:, 44:54].mean(dim=1)
@@ -64,7 +89,12 @@ def extract_physio_features(env: torch.Tensor) -> torch.Tensor:
     return torch.clamp(feats, -5.0, 5.0)
 
 
-def rk2_midpoint_solve(rhs_fn, y0: torch.Tensor, t_span: tuple[float, float] = (0.0, 12.0), n_steps: int = 49) -> torch.Tensor:
+def rk2_midpoint_solve(
+    rhs_fn,
+    y0: torch.Tensor,
+    t_span: tuple[float, float] = (0.0, 15.0),
+    n_steps: int = 49,
+) -> torch.Tensor:
     dt = (t_span[1] - t_span[0]) / n_steps
     y = y0
     ys = [y0]
@@ -77,12 +107,16 @@ def rk2_midpoint_solve(rhs_fn, y0: torch.Tensor, t_span: tuple[float, float] = (
 
 
 def downsample_target(env_obs: torch.Tensor, target_t: int = 50) -> torch.Tensor:
+    if env_obs.shape[0] == 0:
+        return torch.zeros((target_t, 0), device=env_obs.device, dtype=env_obs.dtype)
     if env_obs.shape[1] == target_t * 3:
         return F.avg_pool1d(env_obs.unsqueeze(1), kernel_size=3, stride=3).squeeze(1).t()
     return F.interpolate(env_obs.unsqueeze(1), size=target_t, mode="linear", align_corners=True).squeeze(1).t()
 
 
 def spatiotemporal_corr_loss(yh: torch.Tensor, yo: torch.Tensor) -> torch.Tensor:
+    if yh.numel() == 0 or yo.numel() == 0:
+        return torch.tensor(0.0, device=yh.device, dtype=yh.dtype)
     yh_c = yh - yh.mean()
     yo_c = yo - yo.mean()
     num = (yh_c * yo_c).sum()
@@ -106,13 +140,11 @@ class SpatiotemporalGraphEncoder(nn.Module):
 
         self.proj_in = nn.Linear(48, hidden_dim)
         self.self_drop = nn.Dropout(0.10)
-        # 1-hop message passing prevents oversmoothing single focal SOZs
         self.gnn1 = nn.Linear(hidden_dim * 2, hidden_dim)
         self.norm1 = nn.LayerNorm(hidden_dim)
         self.gnn2 = nn.Linear(hidden_dim * 2, hidden_dim)
         self.norm2 = nn.LayerNorm(hidden_dim)
 
-        # Focal skip connection [h, h0] -> preserves sharp local onset + network propagation
         self.head_x0 = nn.Sequential(
             nn.Linear(hidden_dim * 2, 24),
             nn.GELU(),
@@ -180,11 +212,11 @@ class SpatiotemporalGraphEncoder(nn.Module):
         u_logits = self.head_x0(torch.cat([h, h0], dim=-1)).squeeze(-1)
         x0_hat = -2.65 + 1.40 * torch.sigmoid(u_logits)
         init_delta = self.head_init(h)
-        x_init = -1.72 + 0.18 * torch.tanh(init_delta[..., 0])
-        z_init = 3.38 + 0.22 * torch.tanh(init_delta[..., 1])
+        x_init = X_PREICTAL_START + 0.08 * torch.tanh(init_delta[..., 0])
+        z_init = Z_PREICTAL_START + 0.12 * torch.tanh(init_delta[..., 1])
         g_pool = h.mean(dim=1)
-        tau_scale = 8.0 + 16.0 * torch.sigmoid(self.head_tau(g_pool))
-        gain_scale = 0.5 + F.softplus(self.head_gain(g_pool) + 1.2)
+        tau_scale = 15.0 + 15.0 * torch.sigmoid(self.head_tau(g_pool))  # centered at 22.5 (15/22.5 == 24/36)
+        gain_scale = 0.25 + F.softplus(self.head_gain(g_pool) + 1.0)
         return x0_hat, u_logits, x_init, z_init, (tau_scale, gain_scale)
 
 
@@ -208,19 +240,20 @@ class HybridEpileptorODE(nn.Module):
         self,
         w_norm: torch.Tensor,
         use_residual: bool = True,
-        res_scale: float = 0.18,
+        res_scale_x: float = 0.35,
+        res_scale_z: float = 1.50,
     ) -> None:
         super().__init__()
         self.register_buffer("W", w_norm.float().clone())
         self.register_buffer("deg", w_norm.float().clone().sum(dim=1))
         self.n_regions = w_norm.shape[0]
         self.use_residual = use_residual
-        self.res_scale = res_scale
+        self.res_scale_x = res_scale_x
+        self.res_scale_z = res_scale_z
 
         self.encoder = SpatiotemporalGraphEncoder(w_norm, hidden_dim=48)
         self.I_1 = 3.1
-        # K~10.0 allows structural connectome propagation into sub-threshold neighbors (x0 < -2.15)
-        self.k_raw = nn.Parameter(torch.tensor(10.0))
+        self.k_raw = nn.Parameter(torch.tensor(0.0))  # K in (0.5, 4.5), init 2.5
 
         if use_residual:
             self.res_net = nn.Sequential(
@@ -234,7 +267,7 @@ class HybridEpileptorODE(nn.Module):
             self.res_net = None
 
         self.gain_raw = nn.Parameter(torch.tensor(2.0))
-        self.bias = nn.Parameter(torch.tensor(-0.55))
+        self.bias = nn.Parameter(torch.tensor(0.0))
 
     def integrate(
         self,
@@ -246,22 +279,23 @@ class HybridEpileptorODE(nn.Module):
     ) -> torch.Tensor:
         n = self.n_regions
         if tau_scale is None:
-            tau_scale = torch.full((x0.shape[0], 1), 14.0, device=x0.device, dtype=x0.dtype)
-        K = F.softplus(self.k_raw)
+            tau_scale = torch.full((x0.shape[0], 1), 22.5, device=x0.device, dtype=x0.dtype)
+        K = 0.5 + 4.0 * torch.sigmoid(self.k_raw)
         w_t = self.W.t()
         deg = self.deg.unsqueeze(0)
         I_1 = self.I_1
         use_res = self.use_residual and (self.res_net is not None)
 
         def rhs(state: torch.Tensor) -> torch.Tensor:
-            x = torch.clamp(state[..., :n], -3.5, 3.5)
-            z = torch.clamp(state[..., n:], -8.0, 12.0)
+            x = torch.clamp(state[..., :n], -2.2, 2.2)
+            z = torch.clamp(state[..., n:], -6.0, 10.0)
             wx = torch.matmul(x, w_t)
             diff_coupling = wx - deg * x
             if use_res:
                 wz = torch.matmul(z, w_t)
-                gres = self.res_scale * torch.tanh(self.res_net(torch.stack([x, z, wx, wz], dim=-1)))
-                gx, gz = gres[..., 0], gres[..., 1]
+                gres = torch.tanh(self.res_net(torch.stack([x, z, wx, wz], dim=-1)))
+                gx = self.res_scale_x * gres[..., 0]
+                gz = self.res_scale_z * gres[..., 1]
             else:
                 gx, gz = 0.0, 0.0
             dx = -x.pow(3) - 2.0 * x.pow(2) + 1.0 - z + I_1 + gx
@@ -269,11 +303,13 @@ class HybridEpileptorODE(nn.Module):
             return torch.cat([dx, dz], dim=-1)
 
         y0 = torch.cat([x_init, z_init], dim=-1)
-        traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 12.0), n_steps=n_steps)
-        return traj[..., :n]
+        traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 15.0), n_steps=n_steps)
+        return traj[..., :n]  # [50, B, N]
 
     def readout(self, x_traj_b: torch.Tensor, g_obs: torch.Tensor, gain_p: torch.Tensor | None = None) -> torch.Tensor:
-        act = torch.sigmoid(2.8 * (x_traj_b + 1.35))
+        if g_obs.shape[0] == 0:
+            return torch.zeros((x_traj_b.shape[0], 0), device=x_traj_b.device, dtype=x_traj_b.dtype)
+        act = ictal_readout_activation(x_traj_b)
         g = gain_p if gain_p is not None else F.softplus(self.gain_raw)
         return g * torch.matmul(act, g_obs.t()) + self.bias
 
@@ -308,7 +344,7 @@ class PureBlackBoxGNN_ODE(nn.Module):
             nn.Linear(24, 2),
         )
         self.gain_raw = nn.Parameter(torch.tensor(2.0))
-        self.bias = nn.Parameter(torch.tensor(-0.55))
+        self.bias = nn.Parameter(torch.tensor(0.0))
 
     def integrate(
         self,
@@ -320,7 +356,7 @@ class PureBlackBoxGNN_ODE(nn.Module):
     ) -> torch.Tensor:
         n = self.n_regions
         if tau_scale is None:
-            tau_scale = torch.full((x0.shape[0], 1), 14.0, device=x0.device, dtype=x0.dtype)
+            tau_scale = torch.full((x0.shape[0], 1), 22.5, device=x0.device, dtype=x0.dtype)
         w_t = self.W.t()
 
         def rhs(state: torch.Tensor) -> torch.Tensor:
@@ -329,14 +365,16 @@ class PureBlackBoxGNN_ODE(nn.Module):
             ws1 = torch.matmul(s1, w_t)
             ws2 = torch.matmul(s2, w_t)
             out = self.ode_mlp(torch.stack([s1, s2, ws1, ws2, x0], dim=-1))
-            return torch.cat([out[..., 0], out[..., 1] * (14.0 / tau_scale)], dim=-1)
+            return torch.cat([out[..., 0], out[..., 1] * (22.5 / tau_scale)], dim=-1)
 
         y0 = torch.cat([x_init, z_init], dim=-1)
-        traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 12.0), n_steps=n_steps)
+        traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 15.0), n_steps=n_steps)
         return traj[..., :n]
 
     def readout(self, x_traj_b: torch.Tensor, g_obs: torch.Tensor, gain_p: torch.Tensor | None = None) -> torch.Tensor:
-        act = torch.sigmoid(2.8 * (x_traj_b + 1.35))
+        if g_obs.shape[0] == 0:
+            return torch.zeros((x_traj_b.shape[0], 0), device=x_traj_b.device, dtype=x_traj_b.dtype)
+        act = ictal_readout_activation(x_traj_b)
         g = gain_p if gain_p is not None else F.softplus(self.gain_raw)
         return g * torch.matmul(act, g_obs.t()) + self.bias
 
@@ -355,8 +393,8 @@ def refine_x0_ode(
     model: nn.Module,
     env_obs_list: list[torch.Tensor],
     g_obs: torch.Tensor,
-    n_steps: int = 6,
-    lr: float = 0.03,
+    n_steps: int = 10,
+    lr: float = 0.035,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     n_sz = len(env_obs_list)
     g_obs_list = [g_obs] * n_sz
@@ -388,22 +426,27 @@ def refine_x0_ode(
 
     x_init_d, z_init_d = x_init.detach(), z_init.detach()
     tau_d, gain_d = tau_scale.detach(), gain_scale.detach()
+    t_weights = torch.ones((50, 1), device=u_mean.device, dtype=u_mean.dtype)
+    t_weights[10:28, 0] = 3.0  # focus 3x on seizure onset [-5s, +22s] where SOZ leads Non-SOZ
 
     try:
         for _ in range(n_steps):
             opt.zero_grad()
             x0_curr = (-2.65 + 1.40 * torch.sigmoid(u_mean + u_delta)).expand(n_sz, -1)
             x_traj = model.integrate(x0_curr, x_init_d, z_init_d, tau_scale=tau_d)
-            g_mult = torch.exp(torch.clamp(log_gain_mult, -1.0, 1.0))
+            g_mult = torch.exp(torch.clamp(log_gain_mult, -1.5, 1.0))
 
             loss_rec = torch.tensor(0.0, device=u_mean.device)
             for s in range(n_sz):
                 yh = g_mult * model.readout(x_traj[:, s, :], g_obs, gain_d[s]) + bias_delta
                 yt = y_targets[s]
-                loss_rec = loss_rec + 0.75 * spatiotemporal_corr_loss(yh, yt) + 0.25 * F.mse_loss(yh, yt)
+                w_mse = (t_weights * (yh - yt).pow(2)).mean()
+                loss_rec = loss_rec + 0.65 * spatiotemporal_corr_loss(yh, yt) + 0.35 * w_mse
             loss_rec = loss_rec / n_sz
 
-            loss_reg = 2.5 * u_delta.pow(2).mean() + 0.05 * (log_gain_mult.pow(2).mean() + bias_delta.pow(2).mean())
+            loss_reg = 2.2 * u_delta.pow(2).mean() + 0.15 * u_delta.abs().mean() + 0.03 * (
+                log_gain_mult.pow(2).mean() + bias_delta.pow(2).mean()
+            )
             loss = loss_rec + loss_reg
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.5)
@@ -412,7 +455,7 @@ def refine_x0_ode(
         with torch.no_grad():
             x0_ref = (-2.65 + 1.40 * torch.sigmoid(u_mean + u_delta))[0].detach()
             x_tr_fin = model.integrate(x0_ref.unsqueeze(0), x_init_d[:1], z_init_d[:1], tau_scale=tau_d[:1])
-            g_mult = torch.exp(torch.clamp(log_gain_mult, -1.0, 1.0))
+            g_mult = torch.exp(torch.clamp(log_gain_mult, -1.5, 1.0))
             y_hat_ref0 = (g_mult * model.readout(x_tr_fin[:, 0, :], g_obs, gain_d[0]) + bias_delta).detach()
     finally:
         for n, p in model.named_parameters():
@@ -425,45 +468,48 @@ def fit_pure_vep_patient_multisz(
     seizure_envs: list[torch.Tensor],
     g_obs: torch.Tensor,
     w_norm: torch.Tensor,
-    n_steps: int = 12,
+    n_steps: int = 35,
 ) -> tuple[torch.Tensor, list[torch.Tensor]]:
     n_reg = w_norm.shape[0]
     n_sz = len(seizure_envs)
+    if g_obs.shape[0] == 0 or seizure_envs[0].shape[0] == 0:
+        return torch.full((n_reg,), -2.38), [torch.zeros((50, 0)) for _ in seizure_envs]
 
     deg = w_norm.sum(dim=1).unsqueeze(0)
     w_t = w_norm.t()
-    x0_param = nn.Parameter(torch.full((1, n_reg), -2.38))
+    x0_param = nn.Parameter(torch.full((1, n_reg), -2.22))
     gain_raw = nn.Parameter(torch.tensor(2.0))
-    bias = nn.Parameter(torch.tensor(-0.55))
-    opt = torch.optim.Adam([x0_param, gain_raw, bias], lr=0.08)
+    bias = nn.Parameter(torch.tensor(0.0))
+    opt = torch.optim.Adam([x0_param, gain_raw, bias], lr=0.075)
 
-    x_init = torch.full((n_sz, n_reg), -1.72)
-    z_init = torch.full((n_sz, n_reg), 3.38)
+    x_init = torch.full((n_sz, n_reg), X_PREICTAL_START)
+    z_init = torch.full((n_sz, n_reg), Z_PREICTAL_START)
     y0 = torch.cat([x_init, z_init], dim=-1)
     y_targets = [downsample_target(e, target_t=50) for e in seizure_envs]
 
     def rhs(state: torch.Tensor) -> torch.Tensor:
-        x = torch.clamp(state[..., :n_reg], -3.5, 3.5)
-        z = torch.clamp(state[..., n_reg:], -8.0, 12.0)
+        x = torch.clamp(state[..., :n_reg], -2.2, 2.2)
+        z = torch.clamp(state[..., n_reg:], -6.0, 10.0)
         wx = torch.matmul(x, w_t)
         diff_c = wx - deg * x
         dx = -x.pow(3) - 2.0 * x.pow(2) + 1.0 - z + 3.1
-        dz = (4.0 * (x - x0_param.expand(n_sz, -1)) - z - 10.0 * diff_c) / 14.0
+        dz = (4.0 * (x - x0_param.expand(n_sz, -1)) - z - 2.5 * diff_c) / 22.5
         return torch.cat([dx, dz], dim=-1)
 
+    y_hats: list[torch.Tensor] = []
     for _ in range(n_steps):
         opt.zero_grad()
-        traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 12.0), n_steps=49)
+        traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 15.0), n_steps=49)
         x_tr = traj[..., :n_reg]
         loss_recon = torch.tensor(0.0)
         y_hats = []
         for s_idx in range(n_sz):
-            act = torch.sigmoid(2.8 * (x_tr[:, s_idx, :] + 1.35))
+            act = ictal_readout_activation(x_tr[:, s_idx, :])
             yh = F.softplus(gain_raw) * torch.matmul(act, g_obs.t()) + bias
             y_hats.append(yh)
-            loss_recon = loss_recon + 0.5 * spatiotemporal_corr_loss(yh, y_targets[s_idx]) + 0.5 * F.mse_loss(yh, y_targets[s_idx])
+            loss_recon = loss_recon + 0.55 * spatiotemporal_corr_loss(yh, y_targets[s_idx]) + 0.45 * F.mse_loss(yh, y_targets[s_idx])
         loss_recon = loss_recon / n_sz
-        loss_prior = 0.05 * F.mse_loss(x0_param, torch.full_like(x0_param, -2.38))
+        loss_prior = 0.04 * F.mse_loss(x0_param, torch.full_like(x0_param, -2.35))
         loss = loss_recon + loss_prior
         loss.backward()
         torch.nn.utils.clip_grad_norm_([x0_param, gain_raw, bias], 2.0)

@@ -5,6 +5,7 @@ Hard RAM ceiling (< 1.0-1.5 GB peak) via:
   1. Subprocess isolation per patient (macOS reclaims 100% RAM after every subject).
   2. MNE preload=False -> crop [onset-120s, min(EOF, offset+60s, onset+300s)] -> pick -> load_data.
   3. 16-channel chunked filtering (Notch 60/120 Hz, Bandpass 10-50 Hz), Hilbert, and EI.
+  4. Fixed GridSpec sanity plot alignment + --replot-only mode from existing ./data/cache/*.pt.
 """
 
 from __future__ import annotations
@@ -44,7 +45,6 @@ def get_rss_mb() -> float:
 
 def get_peak_rss_mb() -> float:
     ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # On macOS (darwin), ru_maxrss is in bytes; on Linux it is KB
     return ru / (1024.0 ** 2) if sys.platform == "darwin" else ru / 1024.0
 
 
@@ -210,13 +210,26 @@ def save_sanity_plot(
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     env = seizure_dict["env"].numpy()
-    t = seizure_dict["times"].numpy() - seizure_dict["onset_rel_s"]
+    t = seizure_dict["times"].numpy() - float(seizure_dict["onset_rel_s"])
     valid_soz = soz_mask & good_mask
     valid_non = (~soz_mask) & good_mask
 
-    fig, axes = plt.subplots(2, 1, figsize=(11, 7), sharex=True, gridspec_kw={"height_ratios": [1.2, 1.8]})
+    fig = plt.figure(figsize=(11.5, 7.0))
+    gs = fig.add_gridspec(
+        2, 2,
+        width_ratios=[42, 1.3],
+        height_ratios=[1.15, 1.85],
+        hspace=0.08,
+        wspace=0.03,
+        left=0.08,
+        right=0.92,
+        top=0.92,
+        bottom=0.09,
+    )
+    ax0 = fig.add_subplot(gs[0, 0])
+    ax1 = fig.add_subplot(gs[1, 0], sharex=ax0)
+    cax = fig.add_subplot(gs[1, 1])
 
-    ax0 = axes[0]
     if valid_soz.any():
         m_soz = env[valid_soz].mean(axis=0)
         s_soz = env[valid_soz].std(axis=0)
@@ -229,35 +242,73 @@ def save_sanity_plot(
         ax0.fill_between(t, m_non - s_non, m_non + s_non, color="#1f77b4", alpha=0.12)
 
     ax0.axvline(0.0, color="black", ls="--", lw=1.5, label="sz onset")
-    if seizure_dict["offset_rel_s"] > seizure_dict["onset_rel_s"]:
-        ax0.axvline(seizure_dict["offset_rel_s"] - seizure_dict["onset_rel_s"], color="gray", ls=":", lw=1.2, label="sz offset")
+    if float(seizure_dict["offset_rel_s"]) > float(seizure_dict["onset_rel_s"]):
+        ax0.axvline(
+            float(seizure_dict["offset_rel_s"]) - float(seizure_dict["onset_rel_s"]),
+            color="gray", ls=":", lw=1.2, label="sz offset"
+        )
     ax0.axvspan(-120.0, -20.0, color="green", alpha=0.07, label="baseline [-120,-20s]")
+    ax0.set_xlim(float(t[0]), float(t[-1]))
     ax0.set_ylabel("Z-scored log-Hilbert (10-50 Hz)")
     ax0.set_title(f"{sub_id} | {seizure_dict['run_name']} | 2.0 Hz Envelope Sanity Check")
     ax0.legend(loc="upper right", fontsize=8)
     ax0.grid(alpha=0.25)
+    plt.setp(ax0.get_xticklabels(), visible=False)
 
     order = np.concatenate([np.where(valid_soz)[0], np.where(valid_non)[0]])
-    ax1 = axes[1]
-    im = ax1.imshow(
-        env[order],
-        aspect="auto",
-        interpolation="nearest",
-        extent=[t[0], t[-1], len(order), 0],
-        vmin=-2.0,
-        vmax=6.0,
-        cmap="inferno",
-    )
+    if len(order) > 0:
+        im = ax1.imshow(
+            env[order],
+            aspect="auto",
+            interpolation="nearest",
+            extent=[float(t[0]), float(t[-1]), len(order), 0],
+            vmin=-2.0,
+            vmax=6.0,
+            cmap="inferno",
+        )
+        plt.colorbar(im, cax=cax, label="z-score")
     if valid_soz.any():
         ax1.axhline(int(valid_soz.sum()), color="cyan", lw=1.5, ls="--")
     ax1.axvline(0.0, color="white", ls="--", lw=1.3)
+    if float(seizure_dict["offset_rel_s"]) > float(seizure_dict["onset_rel_s"]):
+        ax1.axvline(
+            float(seizure_dict["offset_rel_s"]) - float(seizure_dict["onset_rel_s"]),
+            color="lightgray", ls=":", lw=1.0
+        )
+    ax1.set_xlim(float(t[0]), float(t[-1]))
     ax1.set_xlabel("Time relative to seizure onset (s)")
     ax1.set_ylabel("Contacts (SOZ top | Non-SOZ bottom)")
-    plt.colorbar(im, ax=ax1, label="z-score")
 
-    plt.tight_layout()
     plt.savefig(out_dir / f"{sub_id}_{seizure_dict['run_name']}.png", dpi=150)
     plt.close(fig)
+
+
+def replot_from_cache(
+    cache_dir: Path,
+    sanity_dir: Path,
+    subjects: list[str] | None = None,
+    max_plots: int | None = None,
+) -> None:
+    pt_files = sorted(cache_dir.glob("sub-*.pt"))
+    if subjects:
+        pt_files = [p for p in pt_files if p.stem in set(subjects)]
+    if max_plots is not None:
+        pt_files = pt_files[:max_plots]
+    if not pt_files:
+        print("[WARN] No cached .pt files found to replot.")
+        return
+    for p in pt_files:
+        d = torch.load(p, weights_only=False)
+        if not d.get("seizures"):
+            continue
+        save_sanity_plot(
+            d["subject_id"],
+            d["seizures"][0],
+            d["soz_mask"].numpy(),
+            d["good_mask"].numpy(),
+            sanity_dir,
+        )
+        print(f"[REPLOT] Saved aligned sanity figure for {d['subject_id']}")
 
 
 def process_patient(
@@ -499,16 +550,22 @@ def main() -> None:
     parser.add_argument("--lam-mm", type=float, default=10.0, help="Lead-field length scale (mm).")
     parser.add_argument("--target-fs", type=float, default=2.0, help="Envelope sampling rate (Hz).")
     parser.add_argument("--overwrite", action="store_true", help="Re-process even if .pt cache already exists.")
+    parser.add_argument("--replot-only", action="store_true", help="Regenerate aligned sanity plots from ./data/cache/*.pt without S3 downloads.")
     parser.add_argument("--single-subject", type=str, default=None, help="Internal worker flag for 1 patient.")
     parser.add_argument("--save-plot", action="store_true", help="Internal worker flag to save sanity plot.")
     args = parser.parse_args()
 
-    audit_df = pd.read_csv("./outputs/00_audit_subjects.csv")
     cache_dir = Path("./data/cache")
+    sanity_dir = Path("./outputs/sanity_envelopes")
+
+    if args.replot_only:
+        replot_from_cache(cache_dir, sanity_dir, subjects=args.subjects, max_plots=args.n_sanity_plots)
+        return
+
+    audit_df = pd.read_csv("./outputs/00_audit_subjects.csv")
     tmp_root = Path("./data/tmp_patient")
     bids_meta_dir = Path("./data/ds004100_meta")
 
-    # Worker mode: process exactly 1 patient in clean Python process
     if args.single_subject:
         atlas = torch.load("./data/atlas_connectome.pt", weights_only=False)
         row_df = audit_df[audit_df["subject_id"] == args.single_subject]
@@ -523,11 +580,11 @@ def main() -> None:
             lam_mm=args.lam_mm,
             target_fs=args.target_fs,
             save_plot=args.save_plot,
+            sanity_dir=sanity_dir,
             overwrite=args.overwrite,
         )
         sys.exit(0 if ok else 1)
 
-    # Orchestrator mode: spawns isolated subprocess per patient so RAM resets to 0 between patients
     elig = audit_df[
         (audit_df["eligible_with_outcome"] == True) & (audit_df["subject_id"] != "sub-HUP132")
     ].copy()
