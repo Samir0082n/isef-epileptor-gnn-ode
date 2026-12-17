@@ -1,22 +1,24 @@
 ========================================================================================
-PHASE 4 (v8.1 FINAL): FULL LOPO STATISTICAL EVALUATION (outputs/lopo_folds_v4)
+PHASE 4 (v8.2 FINAL): FULL LOPO STATISTICAL EVALUATION (outputs/lopo_folds_v4)
 ========================================================================================
 Evaluated folds: N=56 | Valid Masked-ROI (>= 5 ch): 55/56
-Waveform corr(y_hat, y_obs) | Hybrid=0.547 (med=0.634), BlackBox=0.114, PureVEP=0.573 | p(Hyb>BB)=9.49e-10, p(Hyb>VEP)=9.77e-02
-ODE Refinement Effect       | Amortized=0.909 (Imp=0.817) -> Refined=0.909 (Imp=0.813) | p_2sided=7.806e-01
+Waveform corr(y_hat, y_obs) | Hybrid=0.547 (med=0.634), BlackBox=0.434, PureVEP=0.573 | p(Hyb vs BB)=4.44e-07, p(Hyb vs VEP)=9.77e-02
+ODE Refine (Std N=56)       | Amortized=0.909 (Imp=0.817) -> Refined=0.909 (Imp=0.813) | p_2sided=7.806e-01
+ODE Refine (Masked-SOZ)     | Amortized=0.861 -> Refined=0.858 | p_2sided=6.642e-01
+ODE Refine (Masked-ROI 20mm)| Amortized=0.689 -> Refined=0.684 | p_2sided=3.556e-01
 
 --- 1A. FULL COHORT (N=56) ---
   [Region SOZ Localization: Whole-Brain 82-ROI & Implanted-Only]
     EI                : AUROC=0.859+/-0.157 [0.816,0.897] | ImpAUROC=0.743 | AUPRC=0.457 | P@3=0.423 P@5=0.501 | p_2sided=9.15e-03
     Pure VEP          : AUROC=0.726+/-0.250 [0.657,0.790] | ImpAUROC=0.765 | AUPRC=0.384 | P@3=0.420 P@5=0.419 | p_2sided=4.42e-09
     EncoderOnly GNN   : AUROC=0.913+/-0.139 [0.872,0.946] | ImpAUROC=0.814 | AUPRC=0.592 | P@3=0.586 P@5=0.599 | p_2sided=3.53e-01
-    BlackBox ODE      : AUROC=0.908+/-0.148 [0.864,0.943] | ImpAUROC=0.811 | AUPRC=0.604 | P@3=0.592 P@5=0.599 | p_2sided=2.37e-01
+    BlackBox ODE      : AUROC=0.912+/-0.137 [0.873,0.944] | ImpAUROC=0.814 | AUPRC=0.594 | P@3=0.562 P@5=0.612 | p_2sided=4.33e-01
     Hybrid ODE (Ours) : AUROC=0.909+/-0.144 [0.864,0.943] | ImpAUROC=0.813 | AUPRC=0.567 | P@3=0.568 P@5=0.593
   [Contact SOZ Localization]
     EI                : AUROC=0.691+/-0.209 [0.636,0.745] | AUPRC=0.369+/-0.269
     Pure VEP          : AUROC=0.755+/-0.248 [0.686,0.819] | AUPRC=0.423+/-0.324
     EncoderOnly GNN   : AUROC=0.786+/-0.214 [0.726,0.839] | AUPRC=0.446+/-0.319
-    BlackBox ODE      : AUROC=0.789+/-0.218 [0.728,0.843] | AUPRC=0.441+/-0.305
+    BlackBox ODE      : AUROC=0.783+/-0.218 [0.722,0.838] | AUPRC=0.439+/-0.321
     Hybrid ODE (Ours) : AUROC=0.791+/-0.225 [0.729,0.848] | AUPRC=0.447+/-0.305
 
 --- 1B. SEEG COHORT (N=36) ---
@@ -24,13 +26,13 @@ ODE Refinement Effect       | Amortized=0.909 (Imp=0.817) -> Refined=0.909 (Imp=
     EI                : AUROC=0.837+/-0.179 [0.776,0.895] | ImpAUROC=0.739 | AUPRC=0.468 | P@3=0.435 P@5=0.475 | p_2sided=1.40e-01
     Pure VEP          : AUROC=0.708+/-0.233 [0.630,0.783] | ImpAUROC=0.736 | AUPRC=0.332 | P@3=0.356 P@5=0.375 | p_2sided=1.49e-06
     EncoderOnly GNN   : AUROC=0.886+/-0.164 [0.829,0.934] | ImpAUROC=0.785 | AUPRC=0.542 | P@3=0.486 P@5=0.542 | p_2sided=5.46e-01
-    BlackBox ODE      : AUROC=0.880+/-0.175 [0.820,0.930] | ImpAUROC=0.785 | AUPRC=0.553 | P@3=0.505 P@5=0.530 | p_2sided=4.56e-01
+    BlackBox ODE      : AUROC=0.888+/-0.162 [0.830,0.932] | ImpAUROC=0.793 | AUPRC=0.555 | P@3=0.495 P@5=0.538 | p_2sided=3.80e-01
     Hybrid ODE (Ours) : AUROC=0.882+/-0.171 [0.823,0.930] | ImpAUROC=0.786 | AUPRC=0.524 | P@3=0.486 P@5=0.534
   [Contact SOZ Localization]
     EI                : AUROC=0.694+/-0.205 [0.629,0.762] | AUPRC=0.384+/-0.293
     Pure VEP          : AUROC=0.722+/-0.271 [0.631,0.805] | AUPRC=0.439+/-0.358
     EncoderOnly GNN   : AUROC=0.759+/-0.241 [0.678,0.832] | AUPRC=0.460+/-0.343
-    BlackBox ODE      : AUROC=0.765+/-0.244 [0.681,0.839] | AUPRC=0.450+/-0.327
+    BlackBox ODE      : AUROC=0.761+/-0.244 [0.680,0.835] | AUPRC=0.458+/-0.349
     Hybrid ODE (Ours) : AUROC=0.768+/-0.249 [0.684,0.843] | AUPRC=0.458+/-0.330
 
 --- 1C. ECoG COHORT (N=20) ---
@@ -38,13 +40,13 @@ ODE Refinement Effect       | Amortized=0.909 (Imp=0.817) -> Refined=0.909 (Imp=
     EI                : AUROC=0.900+/-0.094 [0.857,0.938] | ImpAUROC=0.750 | AUPRC=0.437 | P@3=0.400 P@5=0.549 | p_2sided=8.61e-03
     Pure VEP          : AUROC=0.760+/-0.275 [0.633,0.872] | ImpAUROC=0.818 | AUPRC=0.478 | P@3=0.533 P@5=0.500 | p_2sided=1.18e-03
     EncoderOnly GNN   : AUROC=0.961+/-0.041 [0.941,0.977] | ImpAUROC=0.868 | AUPRC=0.683 | P@3=0.767 P@5=0.702 | p_2sided=3.79e-01
-    BlackBox ODE      : AUROC=0.959+/-0.049 [0.936,0.978] | ImpAUROC=0.860 | AUPRC=0.697 | P@3=0.750 P@5=0.722 | p_2sided=3.79e-01
+    BlackBox ODE      : AUROC=0.957+/-0.045 [0.936,0.974] | ImpAUROC=0.852 | AUPRC=0.664 | P@3=0.683 P@5=0.745 | p_2sided=9.25e-01
     Hybrid ODE (Ours) : AUROC=0.957+/-0.048 [0.934,0.976] | ImpAUROC=0.861 | AUPRC=0.643 | P@3=0.717 P@5=0.699
   [Contact SOZ Localization]
     EI                : AUROC=0.686+/-0.216 [0.593,0.777] | AUPRC=0.344+/-0.215
     Pure VEP          : AUROC=0.814+/-0.185 [0.723,0.886] | AUPRC=0.393+/-0.249
     EncoderOnly GNN   : AUROC=0.835+/-0.140 [0.769,0.890] | AUPRC=0.419+/-0.267
-    BlackBox ODE      : AUROC=0.832+/-0.149 [0.761,0.892] | AUPRC=0.424+/-0.261
+    BlackBox ODE      : AUROC=0.821+/-0.155 [0.749,0.883] | AUPRC=0.404+/-0.260
     Hybrid ODE (Ours) : AUROC=0.834+/-0.165 [0.754,0.897] | AUPRC=0.427+/-0.251
 
 --- 1D. ENGEL I COHORT (N=36) ---
@@ -52,13 +54,13 @@ ODE Refinement Effect       | Amortized=0.909 (Imp=0.817) -> Refined=0.909 (Imp=
     EI                : AUROC=0.883+/-0.128 [0.843,0.925] | ImpAUROC=0.770 | AUPRC=0.454 | P@3=0.403 P@5=0.538 | p_2sided=1.74e-01
     Pure VEP          : AUROC=0.710+/-0.253 [0.623,0.790] | ImpAUROC=0.760 | AUPRC=0.363 | P@3=0.407 P@5=0.407 | p_2sided=1.37e-06
     EncoderOnly GNN   : AUROC=0.911+/-0.126 [0.865,0.948] | ImpAUROC=0.805 | AUPRC=0.577 | P@3=0.597 P@5=0.581 | p_2sided=3.68e-01
-    BlackBox ODE      : AUROC=0.910+/-0.136 [0.859,0.950] | ImpAUROC=0.806 | AUPRC=0.593 | P@3=0.597 P@5=0.584 | p_2sided=1.33e-01
+    BlackBox ODE      : AUROC=0.914+/-0.113 [0.872,0.947] | ImpAUROC=0.807 | AUPRC=0.573 | P@3=0.551 P@5=0.609 | p_2sided=3.04e-01
     Hybrid ODE (Ours) : AUROC=0.906+/-0.128 [0.859,0.944] | ImpAUROC=0.805 | AUPRC=0.548 | P@3=0.560 P@5=0.578
   [Contact SOZ Localization]
     EI                : AUROC=0.709+/-0.197 [0.649,0.772] | AUPRC=0.378+/-0.232
     Pure VEP          : AUROC=0.752+/-0.236 [0.672,0.828] | AUPRC=0.409+/-0.323
     EncoderOnly GNN   : AUROC=0.790+/-0.200 [0.721,0.854] | AUPRC=0.452+/-0.324
-    BlackBox ODE      : AUROC=0.797+/-0.203 [0.726,0.861] | AUPRC=0.449+/-0.305
+    BlackBox ODE      : AUROC=0.790+/-0.200 [0.722,0.853] | AUPRC=0.443+/-0.320
     Hybrid ODE (Ours) : AUROC=0.795+/-0.213 [0.720,0.861] | AUPRC=0.464+/-0.312
 
 ========================================================================================
@@ -71,8 +73,9 @@ Dataset ground-truth SOZ resected fraction: Engel_I=0.676 vs Fail=0.638
   Hybrid: Distant (>25mm) Max x0          : AUROC=0.610 | Engel_I=-2.203 vs Fail=-2.089 | p_2sided=0.1795
   Hybrid: Residual Excess (> -2.06)       : AUROC=0.578 | Engel_I=0.377 vs Fail=0.472 | p_2sided=0.3139
   Hybrid: Residual Non-Resected Top3 x0   : AUROC=0.599 | Engel_I=-2.170 vs Fail=-2.072 | p_2sided=0.2280
-  Hybrid: Virtual Resection Activity      : AUROC=0.623 | Engel_I=0.142 vs Fail=0.228 | p_2sided=0.1294
-  BlackBox: Virtual Resection Activity    : AUROC=0.597 | Engel_I=0.270 vs Fail=0.393 | p_2sided=0.1922
+  Hybrid: VR Activity (Pure Epileptor)    : AUROC=0.623 | Engel_I=0.142 vs Fail=0.228 | p_2sided=0.1294
+  Hybrid: VR Activity (Full Hybrid ODE)   : AUROC=0.643 | Engel_I=0.461 vs Fail=0.607 | p_2sided=0.0797
+  BlackBox: VR Activity                   : AUROC=0.586 | Engel_I=1.689 vs Fail=1.830 | p_2sided=0.2930
   EncoderOnly: Residual Non-Resected Max  : AUROC=0.565 | Engel_I=-2.086 vs Fail=-2.012 | p_2sided=0.4265
   Pure VEP: Residual Non-Resected Max     : AUROC=0.487 | Engel_I=-1.498 vs Fail=-1.485 | p_2sided=0.8844
 
@@ -81,8 +84,9 @@ Dataset ground-truth SOZ resected fraction: Engel_I=0.676 vs Fail=0.638
   Hybrid: Distant (>25mm) Max x0          : AUROC=0.571 | Engel_I=-2.203 vs Fail=-2.126 | p_2sided=0.4617
   Hybrid: Residual Excess (> -2.06)       : AUROC=0.591 | Engel_I=0.377 vs Fail=0.419 | p_2sided=0.3114
   Hybrid: Residual Non-Resected Top3 x0   : AUROC=0.579 | Engel_I=-2.170 vs Fail=-2.095 | p_2sided=0.4085
-  Hybrid: Virtual Resection Activity      : AUROC=0.595 | Engel_I=0.142 vs Fail=0.222 | p_2sided=0.3134
-  BlackBox: Virtual Resection Activity    : AUROC=0.647 | Engel_I=0.270 vs Fail=0.450 | p_2sided=0.0892
+  Hybrid: VR Activity (Pure Epileptor)    : AUROC=0.595 | Engel_I=0.142 vs Fail=0.222 | p_2sided=0.3134
+  Hybrid: VR Activity (Full Hybrid ODE)   : AUROC=0.615 | Engel_I=0.461 vs Fail=0.580 | p_2sided=0.2257
+  BlackBox: VR Activity                   : AUROC=0.603 | Engel_I=1.689 vs Fail=1.821 | p_2sided=0.2821
   EncoderOnly: Residual Non-Resected Max  : AUROC=0.556 | Engel_I=-2.086 vs Fail=-2.025 | p_2sided=0.5636
   Pure VEP: Residual Non-Resected Max     : AUROC=0.397 | Engel_I=-1.498 vs Fail=-1.595 | p_2sided=0.2821
 
@@ -91,8 +95,9 @@ Dataset ground-truth SOZ resected fraction: Engel_I=0.676 vs Fail=0.638
   Hybrid: Distant (>25mm) Max x0          : AUROC=0.615 | Engel_I=-2.269 vs Fail=-2.126 | p_2sided=0.3109
   Hybrid: Residual Excess (> -2.06)       : AUROC=0.664 | Engel_I=0.124 vs Fail=0.419 | p_2sided=0.1209
   Hybrid: Residual Non-Resected Top3 x0   : AUROC=0.641 | Engel_I=-2.237 vs Fail=-2.095 | p_2sided=0.2136
-  Hybrid: Virtual Resection Activity      : AUROC=0.659 | Engel_I=0.095 vs Fail=0.222 | p_2sided=0.1552
-  BlackBox: Virtual Resection Activity    : AUROC=0.610 | Engel_I=0.324 vs Fail=0.450 | p_2sided=0.3080
+  Hybrid: VR Activity (Pure Epileptor)    : AUROC=0.659 | Engel_I=0.095 vs Fail=0.222 | p_2sided=0.1552
+  Hybrid: VR Activity (Full Hybrid ODE)   : AUROC=0.656 | Engel_I=0.414 vs Fail=0.580 | p_2sided=0.1670
+  BlackBox: VR Activity                   : AUROC=0.595 | Engel_I=1.760 vs Fail=1.821 | p_2sided=0.4070
   EncoderOnly: Residual Non-Resected Max  : AUROC=0.554 | Engel_I=-2.100 vs Fail=-2.025 | p_2sided=0.6450
   Pure VEP: Residual Non-Resected Max     : AUROC=0.333 | Engel_I=-1.418 vs Fail=-1.595 | p_2sided=0.1405
 
@@ -104,14 +109,14 @@ Dataset ground-truth SOZ resected fraction: Engel_I=0.676 vs Fail=0.638
   EI (remaining -> G^T) : Std=0.883 -> Masked=0.797+/-0.178 [0.734,0.850] (Delta=-0.086) | AUPRC=0.235 | p=1.28e-01
   Pure VEP              : Std=0.710 -> Masked=0.644+/-0.262 [0.554,0.726] (Delta=-0.065) | AUPRC=0.218 | p=1.14e-05
   EncoderOnly GNN       : Std=0.911 -> Masked=0.835+/-0.171 [0.772,0.888] (Delta=-0.076) | AUPRC=0.370 | p=1.04e-01
-  BlackBox ODE          : Std=0.910 -> Masked=0.831+/-0.169 [0.769,0.882] (Delta=-0.079) | AUPRC=0.385 | p=2.46e-01
+  BlackBox ODE          : Std=0.914 -> Masked=0.850+/-0.133 [0.803,0.891] (Delta=-0.064) | AUPRC=0.362 | p=9.93e-01
   Hybrid ODE (Ours)     : Std=0.906 -> Masked=0.841+/-0.154 [0.787,0.889] (Delta=-0.065) | AUPRC=0.374
 
 --- Full Cohort (N=56) ---
   EI (remaining -> G^T) : Std=0.859 -> Masked=0.793+/-0.182 [0.742,0.839] (Delta=-0.067) | AUPRC=0.267 | p=6.48e-03
   Pure VEP              : Std=0.726 -> Masked=0.667+/-0.260 [0.598,0.735] (Delta=-0.059) | AUPRC=0.239 | p=4.65e-09
   EncoderOnly GNN       : Std=0.913 -> Masked=0.850+/-0.173 [0.801,0.893] (Delta=-0.063) | AUPRC=0.409 | p=3.29e-02
-  BlackBox ODE          : Std=0.908 -> Masked=0.846+/-0.173 [0.798,0.887] (Delta=-0.063) | AUPRC=0.423 | p=1.94e-01
+  BlackBox ODE          : Std=0.912 -> Masked=0.860+/-0.153 [0.817,0.898] (Delta=-0.053) | AUPRC=0.417 | p=3.65e-01
   Hybrid ODE (Ours)     : Std=0.909 -> Masked=0.858+/-0.167 [0.811,0.900] (Delta=-0.051) | AUPRC=0.428
 
 ========================================================================================
@@ -122,14 +127,14 @@ Dataset ground-truth SOZ resected fraction: Engel_I=0.676 vs Fail=0.638
   EI (remaining -> G^T) : Std=0.880 -> MaskedROI=0.648+/-0.176 [0.587,0.706] (Delta=-0.232) | AUPRC=0.102 | p=2.35e-01
   Pure VEP              : Std=0.703 -> MaskedROI=0.595+/-0.218 [0.522,0.664] (Delta=-0.108) | AUPRC=0.147 | p=1.91e-02
   EncoderOnly GNN       : Std=0.908 -> MaskedROI=0.660+/-0.184 [0.591,0.720] (Delta=-0.248) | AUPRC=0.106 | p=1.08e-01
-  BlackBox ODE          : Std=0.907 -> MaskedROI=0.660+/-0.184 [0.595,0.720] (Delta=-0.247) | AUPRC=0.113 | p=5.25e-02
+  BlackBox ODE          : Std=0.911 -> MaskedROI=0.676+/-0.178 [0.611,0.734] (Delta=-0.236) | AUPRC=0.113 | p=4.10e-02
   Hybrid ODE (Ours)     : Std=0.904 -> MaskedROI=0.682+/-0.183 [0.615,0.741] (Delta=-0.222) | AUPRC=0.116
 
 --- Full Cohort (N=55) ---
   EI (remaining -> G^T) : Std=0.857 -> MaskedROI=0.631+/-0.187 [0.580,0.679] (Delta=-0.226) | AUPRC=0.100 | p=2.01e-02
   Pure VEP              : Std=0.722 -> MaskedROI=0.611+/-0.226 [0.551,0.672] (Delta=-0.111) | AUPRC=0.154 | p=1.20e-02
   EncoderOnly GNN       : Std=0.911 -> MaskedROI=0.658+/-0.181 [0.608,0.703] (Delta=-0.254) | AUPRC=0.110 | p=4.51e-03
-  BlackBox ODE          : Std=0.907 -> MaskedROI=0.656+/-0.180 [0.607,0.702] (Delta=-0.250) | AUPRC=0.112 | p=3.72e-03
+  BlackBox ODE          : Std=0.911 -> MaskedROI=0.667+/-0.178 [0.617,0.714] (Delta=-0.244) | AUPRC=0.116 | p=9.01e-04
   Hybrid ODE (Ours)     : Std=0.907 -> MaskedROI=0.684+/-0.185 [0.632,0.731] (Delta=-0.224) | AUPRC=0.124
 
 ========================================================================================
@@ -153,14 +158,14 @@ Dataset ground-truth SOZ resected fraction: Engel_I=0.676 vs Fail=0.638
     EI                : Std=0.860+/-0.148 (P@3=0.417) | MaskedSOZ=0.782 | MaskedROI=0.638
     Pure VEP          : Std=0.771+/-0.242 (P@3=0.471) | MaskedSOZ=0.702 | MaskedROI=0.665
     EncoderOnly GNN   : Std=0.923+/-0.116 (P@3=0.629) | MaskedSOZ=0.848 | MaskedROI=0.663
-    BlackBox ODE      : Std=0.920+/-0.121 (P@3=0.621) | MaskedSOZ=0.843 | MaskedROI=0.660
+    BlackBox ODE      : Std=0.920+/-0.108 (P@3=0.596) | MaskedSOZ=0.857 | MaskedROI=0.676
     Hybrid ODE (Ours) : Std=0.922+/-0.096 (P@3=0.613) | MaskedSOZ=0.857 | MaskedROI=0.696
 
   [Extratemporal (N=16)]
     EI                : Std=0.859+/-0.176 (P@3=0.438) | MaskedSOZ=0.819 | MaskedROI=0.614
     Pure VEP          : Std=0.615+/-0.234 (P@3=0.292) | MaskedSOZ=0.581 | MaskedROI=0.482
     EncoderOnly GNN   : Std=0.889+/-0.182 (P@3=0.479) | MaskedSOZ=0.856 | MaskedROI=0.645
-    BlackBox ODE      : Std=0.880+/-0.198 (P@3=0.521) | MaskedSOZ=0.852 | MaskedROI=0.648
+    BlackBox ODE      : Std=0.893+/-0.190 (P@3=0.479) | MaskedSOZ=0.866 | MaskedROI=0.647
     Hybrid ODE (Ours) : Std=0.876+/-0.219 (P@3=0.458) | MaskedSOZ=0.860 | MaskedROI=0.653
 
 ========================================================================================
@@ -175,7 +180,7 @@ sub-HUP094    ECOG    1B TEMPORAL     1.000000       0.581258      0.246338     
 sub-HUP088    ECOG    1D TEMPORAL     0.990385       0.817934      0.626945       -1.462864                5
 sub-HUP064    ECOG    1D  FRONTAL     0.987654       0.912920      0.122607       -1.918350                1
 
-  [Top Engel III-IV Candidates (non-resected distant focus + high VR)]
+  [Top Engel III-IV Candidates (non-resected focus + high VR)]
 subject_id implant engel  target  Hyb_reg_auc  hyb_wave_corr  Hyb_vr_resid  Hyb_max_far_x0  Hyb_n_above_far
 sub-HUP114    ECOG    3A     MTL     1.000000       0.947363      0.612082       -1.854910                3
 sub-HUP138    SEEG    4A     MTL     1.000000       0.805404      0.410677       -1.937568                2

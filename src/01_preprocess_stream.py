@@ -4,7 +4,7 @@ Phase 1B (Step 3): Memory-Bounded Streaming Preprocessing for ds004100 (MacBook 
 Hard RAM ceiling (< 1.0-1.5 GB peak) via:
   1. Subprocess isolation per patient (macOS reclaims 100% RAM after every subject).
   2. MNE preload=False -> crop [onset-120s, min(EOF, offset+60s, onset+300s)] -> pick -> load_data.
-  3. 16-channel chunked filtering (Notch 60/120 Hz, Bandpass 10-50 Hz), Hilbert, and EI.
+  3. 16-channel chunked filtering (Notch 60/120 Hz, Bandpass 10-50 Hz), Hilbert, and EI (with 60/120 Hz notch).
   4. Fixed GridSpec sanity plot alignment + --replot-only mode from existing ./data/cache/*.pt.
 """
 
@@ -56,7 +56,7 @@ def compute_epileptogenicity_index(
 ) -> np.ndarray:
     """
     Bartolomei et al. (Brain 2008) Epileptogenicity Index (EI) computed in 16-ch chunks
-    on full-band cropped SEEG: ER = E_high(12-97 Hz) / E_low(3.5-12 Hz).
+    on notch-cleaned (60/120 Hz) cropped SEEG: ER = E_high(12-97 Hz) / E_low(3.5-12 Hz).
     """
     n_ch, n_t = data_uv.shape
     t0 = max(0, int((onset_rel_s - 30.0) * sfreq))
@@ -66,6 +66,7 @@ def compute_epileptogenicity_index(
         return np.zeros(n_ch, dtype=np.float32)
 
     nyq = 0.5 * sfreq
+    notches = [iirnotch(f0, Q=30.0, fs=sfreq) for f0 in (60.0, 120.0) if f0 < nyq - 2.0]
     high_max = min(97.0, nyq - 3.0)
     if high_max <= 15.0:
         high_max = nyq - 2.0
@@ -81,6 +82,8 @@ def compute_epileptogenicity_index(
     for c0 in range(0, n_ch, CHUNK_CHANNELS):
         c1 = min(n_ch, c0 + CHUNK_CHANNELS)
         seg_c = data_uv[c0:c1, t0:t1].astype(np.float64)
+        for b_n, a_n in notches:
+            seg_c = filtfilt(b_n, a_n, seg_c, axis=1)
         x_low = sosfiltfilt(sos_low, seg_c, axis=1)
         x_high = sosfiltfilt(sos_high, seg_c, axis=1)
         for k in range(n_frames):
@@ -154,7 +157,7 @@ def preprocess_signal_to_envelope(
     """
     n_ch, n_t = data_uv.shape
     nyq = 0.5 * sfreq
-    notches = [(iirnotch(f0, Q=30.0, fs=sfreq)) for f0 in (60.0, 120.0) if f0 < nyq - 2.0]
+    notches = [iirnotch(f0, Q=30.0, fs=sfreq) for f0 in (60.0, 120.0) if f0 < nyq - 2.0]
     sos_bp = butter(4, [10.0, 50.0], btype="bandpass", fs=sfreq, output="sos")
     n_fft = next_fast_len(n_t)
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Phase 3A (v9.1 - Phase-Aligned 1-Cycle Epileptor + Propagating g_res + Onset-Focused ODE Refine):
-  - Pre-ictal nullcline start (-1.72, 3.28), tau_0 ~ 22.5, t_span=(0, 15), RK2 49 steps (dt=0.306 -> 50 pts)
-  - Coupling K bounded in (0.5, 4.5) below source-sink lock limit (~6.1)
-  - Expressive connectome propagation g_res (res_scale_z=1.50) so Non-SOZ recruits along W without raising x0 > -2.06
-  - Flexible gain_scale (>= 0.25) for low-amplitude seizures (e.g. sub-HUP117)
-  - Onset-weighted test-time ODE refine (3x on [-5s, +22s], low_snr < 0.35 guard, anchor=2.2)
+Phase 3A (v9.2 - Honest Centered PureBlackBoxGNN_ODE + State-Dict Compatible HybridEpileptorODE):
+  - Keeps HybridEpileptorODE, EncoderOnlyGNN, SpatiotemporalGraphEncoder 100% identical to v9.1
+    so all existing 56-fold checkpoints in lopo_folds_v4 remain valid.
+  - Fixes PureBlackBoxGNN_ODE: starts latent states near (0, 0) instead of Epileptor (-1.72, +3.28)
+    and uses a linear spatial readout (instead of Epileptor's saturated sigmoid) so Black-Box Neural ODE
+    can genuinely learn ictal waveform dynamics without artificial handicap.
 """
 
 from __future__ import annotations
@@ -215,7 +215,7 @@ class SpatiotemporalGraphEncoder(nn.Module):
         x_init = X_PREICTAL_START + 0.08 * torch.tanh(init_delta[..., 0])
         z_init = Z_PREICTAL_START + 0.12 * torch.tanh(init_delta[..., 1])
         g_pool = h.mean(dim=1)
-        tau_scale = 15.0 + 15.0 * torch.sigmoid(self.head_tau(g_pool))  # centered at 22.5 (15/22.5 == 24/36)
+        tau_scale = 15.0 + 15.0 * torch.sigmoid(self.head_tau(g_pool))
         gain_scale = 0.25 + F.softplus(self.head_gain(g_pool) + 1.0)
         return x0_hat, u_logits, x_init, z_init, (tau_scale, gain_scale)
 
@@ -253,7 +253,7 @@ class HybridEpileptorODE(nn.Module):
 
         self.encoder = SpatiotemporalGraphEncoder(w_norm, hidden_dim=48)
         self.I_1 = 3.1
-        self.k_raw = nn.Parameter(torch.tensor(0.0))  # K in (0.5, 4.5), init 2.5
+        self.k_raw = nn.Parameter(torch.tensor(0.0))
 
         if use_residual:
             self.res_net = nn.Sequential(
@@ -304,7 +304,10 @@ class HybridEpileptorODE(nn.Module):
 
         y0 = torch.cat([x_init, z_init], dim=-1)
         traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 15.0), n_steps=n_steps)
-        return traj[..., :n]  # [50, B, N]
+        return traj[..., :n]
+
+    def ictal_node_activity(self, x_traj_b: torch.Tensor) -> torch.Tensor:
+        return torch.clamp(ictal_readout_activation(x_traj_b), min=0.0)
 
     def readout(self, x_traj_b: torch.Tensor, g_obs: torch.Tensor, gain_p: torch.Tensor | None = None) -> torch.Tensor:
         if g_obs.shape[0] == 0:
@@ -330,6 +333,13 @@ class HybridEpileptorODE(nn.Module):
 
 
 class PureBlackBoxGNN_ODE(nn.Module):
+    """
+    Fair Unconstrained Black-Box Graph Neural ODE:
+      - Centers latent initial state around (0, 0) rather than Epileptor (-1.72, +3.28)
+      - Centers input excitability x0_c = x0 + 2.30 (healthy < 0, SOZ > 0)
+      - Bounded vector field (Tanh before final linear) + direct linear readout
+    """
+
     def __init__(self, w_norm: torch.Tensor) -> None:
         super().__init__()
         self.register_buffer("W", w_norm.float().clone())
@@ -337,11 +347,11 @@ class PureBlackBoxGNN_ODE(nn.Module):
         self.encoder = SpatiotemporalGraphEncoder(w_norm, hidden_dim=48)
 
         self.ode_mlp = nn.Sequential(
-            nn.Linear(5, 24),
+            nn.Linear(5, 32),
+            nn.GELU(),
+            nn.Linear(32, 32),
             nn.Tanh(),
-            nn.Linear(24, 24),
-            nn.Tanh(),
-            nn.Linear(24, 2),
+            nn.Linear(32, 2),
         )
         self.gain_raw = nn.Parameter(torch.tensor(2.0))
         self.bias = nn.Parameter(torch.tensor(0.0))
@@ -358,25 +368,30 @@ class PureBlackBoxGNN_ODE(nn.Module):
         if tau_scale is None:
             tau_scale = torch.full((x0.shape[0], 1), 22.5, device=x0.device, dtype=x0.dtype)
         w_t = self.W.t()
+        s1_0 = x_init - X_PREICTAL_START
+        s2_0 = z_init - Z_PREICTAL_START
+        x0_c = x0 + 2.30
 
         def rhs(state: torch.Tensor) -> torch.Tensor:
-            s1 = torch.clamp(state[..., :n], -5.0, 5.0)
-            s2 = torch.clamp(state[..., n:], -5.0, 5.0)
+            s1 = torch.clamp(state[..., :n], -6.0, 6.0)
+            s2 = torch.clamp(state[..., n:], -6.0, 6.0)
             ws1 = torch.matmul(s1, w_t)
             ws2 = torch.matmul(s2, w_t)
-            out = self.ode_mlp(torch.stack([s1, s2, ws1, ws2, x0], dim=-1))
+            out = self.ode_mlp(torch.stack([s1, s2, ws1, ws2, x0_c], dim=-1))
             return torch.cat([out[..., 0], out[..., 1] * (22.5 / tau_scale)], dim=-1)
 
-        y0 = torch.cat([x_init, z_init], dim=-1)
+        y0 = torch.cat([s1_0, s2_0], dim=-1)
         traj = rk2_midpoint_solve(rhs, y0, t_span=(0.0, 15.0), n_steps=n_steps)
         return traj[..., :n]
+
+    def ictal_node_activity(self, x_traj_b: torch.Tensor) -> torch.Tensor:
+        return torch.clamp(x_traj_b, min=0.0)
 
     def readout(self, x_traj_b: torch.Tensor, g_obs: torch.Tensor, gain_p: torch.Tensor | None = None) -> torch.Tensor:
         if g_obs.shape[0] == 0:
             return torch.zeros((x_traj_b.shape[0], 0), device=x_traj_b.device, dtype=x_traj_b.dtype)
-        act = ictal_readout_activation(x_traj_b)
         g = gain_p if gain_p is not None else F.softplus(self.gain_raw)
-        return g * torch.matmul(act, g_obs.t()) + self.bias
+        return g * torch.matmul(x_traj_b, g_obs.t()) + self.bias
 
     def forward(
         self,
@@ -427,7 +442,7 @@ def refine_x0_ode(
     x_init_d, z_init_d = x_init.detach(), z_init.detach()
     tau_d, gain_d = tau_scale.detach(), gain_scale.detach()
     t_weights = torch.ones((50, 1), device=u_mean.device, dtype=u_mean.dtype)
-    t_weights[10:28, 0] = 3.0  # focus 3x on seizure onset [-5s, +22s] where SOZ leads Non-SOZ
+    t_weights[10:28, 0] = 3.0
 
     try:
         for _ in range(n_steps):

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-Step 7 (v8.1 Final): Publication-Grade Vector Figures (PDF + 300 DPI PNG),
+Step 7 (v8.2 Final): Publication-Grade Vector Figures (PDF + 300 DPI PNG),
 3D Glass Brain Case Studies (Engel I vs Engel III-IV), and CSV/LaTeX Summary Tables
 for the Regeneron ISEF Poster & Research Report in ./outputs/isef_poster/.
-All p-values, metrics, and case studies are computed dynamically from v4 outputs.
 """
 
 from __future__ import annotations
@@ -140,13 +139,10 @@ def collect_curves_and_cases(fold_dir: Path, cache_dir: Path):
 
 
 def make_fig1_architecture_wave(df: pd.DataFrame, fold_dir: Path, cache_dir: Path, out_dir: Path) -> None:
-    cand = df[(df["hyb_wave_corr"] >= 0.65) & (df["Hyb_reg_auc"] >= 0.85)].copy()
+    cand = df[(df["implant"] == "SEEG") & (df["Hyb_reg_auc"] >= 0.85)].copy()
     if cand.empty:
-        cand = df.sort_values("hyb_wave_corr", ascending=False).head(5).copy()
-    seeg_cand = cand[cand["implant"] == "SEEG"]
-    pool = seeg_cand if not seeg_cand.empty else cand
-    pool = pool.assign(gap=pool["hyb_wave_corr"] - pool["bb_wave_corr"]).sort_values("gap", ascending=False)
-    case_id = str(pool.iloc[0]["subject_id"])
+        cand = df.copy()
+    case_id = str(cand.sort_values("hyb_wave_corr", ascending=False).iloc[0]["subject_id"])
 
     pt = torch.load(cache_dir / f"{case_id}.pt", weights_only=False)
     fold = torch.load(fold_dir / f"fold_{case_id}.pt", weights_only=False)
@@ -340,10 +336,11 @@ def make_fig3_masked_and_ablation(df: pd.DataFrame, out_dir: Path) -> None:
     std_m = [df[s].mean() for _, s, _, _ in models]
     msk_m = [df[m].mean() for _, _, m, _ in models]
     roi_m = [df[r].dropna().mean() for _, _, _, r in models]
+    n_roi = int(df["mroi_valid"].sum()) if "mroi_valid" in df.columns else int(df["Hyb_mroi_auc"].notna().sum())
 
-    ax.bar(x - w, std_m, width=w, color="#4c72b0", alpha=0.88, label="Standard (All Contacts)")
-    ax.bar(x, msk_m, width=w, color="#dd8452", alpha=0.90, label="Masked-SOZ (SOZ Zeroed)")
-    ax.bar(x + w, roi_m, width=w, color="#c44e52", alpha=0.90, label="Masked-ROI (20mm Zeroed)")
+    ax.bar(x - w, std_m, width=w, color="#4c72b0", alpha=0.88, label=f"Standard (N={len(df)})")
+    ax.bar(x, msk_m, width=w, color="#dd8452", alpha=0.90, label=f"Masked-SOZ (N={len(df)})")
+    ax.bar(x + w, roi_m, width=w, color="#c44e52", alpha=0.90, label=f"Masked-ROI 20mm (N={n_roi})")
     for i, (sv, mv, rv) in enumerate(zip(std_m, msk_m, roi_m)):
         ax.text(i - w, sv + 0.008, f"{sv:.2f}", ha="center", va="bottom", fontsize=7.0)
         ax.text(i, mv + 0.008, f"{mv:.2f}", ha="center", va="bottom", fontsize=7.0)
@@ -352,7 +349,7 @@ def make_fig3_masked_and_ablation(df: pd.DataFrame, out_dir: Path) -> None:
     ax.set_xticklabels([m for m, _, _, _ in models], rotation=15, ha="right", fontsize=8.8)
     ax.set_ylim(0.50, 1.05)
     ax.set_ylabel("Whole-Brain SOZ AUROC")
-    ax.set_title(f"A. Masked-SOZ & Masked-ROI Stress Tests (N={len(df)})")
+    ax.set_title(f"A. Stress Tests (Std/mSOZ N={len(df)}; mROI N={n_roi})")
     ax.legend(loc="lower left", frameon=True, framealpha=0.92, fontsize=7.8)
     ax.grid(axis="y", alpha=0.25)
 
@@ -441,12 +438,12 @@ def make_fig4_3d_glass_brains(df: pd.DataFrame, atlas: dict, fold_dir: Path, cac
         (
             str(c1["subject_id"]),
             f"Case 1 (Success): {c1['subject_id']} — {c1['implant']} {c1['target']}, Engel {c1['engel']} "
-            f"(VR={c1['Hyb_vr_resid']:.3f}, Distant Foci={int(c1['Hyb_n_above_far'])})",
+            f"(VR={c1['Hyb_vr_resid']:.3f}, Non-Resected >25mm Foci={int(c1['Hyb_n_above_far'])})",
         ),
         (
             str(c2["subject_id"]),
             f"Case 2 (Failure): {c2['subject_id']} — {c2['implant']} {c2['target']}, Engel {c2['engel']} "
-            f"(VR={c2['Hyb_vr_resid']:.3f}, {int(c2['Hyb_n_above_far'])} Distant Foci > -2.06)",
+            f"(VR={c2['Hyb_vr_resid']:.3f}, {int(c2['Hyb_n_above_far'])} Non-Resected ROIs >25mm > -2.06)",
         ),
     ]
 
@@ -563,7 +560,7 @@ def make_summary_tables(df: pd.DataFrame, out_dir: Path) -> None:
     tex_lines = [
         r"\begin{table}[ht]",
         r"\centering",
-        r"\caption{Leave-One-Patient-Out (LOPO) SOZ Localization, Masked-SOZ, and Masked-ROI (20mm) Results across Cohorts (N=56).}",
+        r"\caption{Leave-One-Patient-Out (LOPO) SOZ Localization, Masked-SOZ, and Masked-ROI (20mm) Results across Cohorts (N=56; Masked-ROI N=55).}",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{llcccccccc}",
         r"\toprule",
@@ -587,7 +584,7 @@ def make_summary_tables(df: pd.DataFrame, out_dir: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate v8.1 ISEF poster figures and tables.")
+    parser = argparse.ArgumentParser(description="Generate v8.2 ISEF poster figures and tables.")
     parser.add_argument("--fold-dir", type=str, default="./outputs/lopo_folds_v4")
     parser.add_argument("--eval-csv", type=str, default="./outputs/05_eval_per_patient_v4.csv")
     parser.add_argument("--out-dir", type=str, default="./outputs/isef_poster")

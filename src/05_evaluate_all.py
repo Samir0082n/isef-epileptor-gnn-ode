@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Phase 4 (v8.1 Final): Leak-Free Statistical Evaluation across all 56 LOPO folds.
-Uses honestly retrained connectome ablations (lopo_folds_v4_distance & lopo_folds_v4_random),
-evaluates Standard, Masked-SOZ, Masked-ROI (20mm), and pure Epileptor Virtual Resection.
+Phase 4 (v8.2 Final): Leak-Free Statistical Evaluation across all 56 LOPO folds.
+Additions over v8.1:
+  - Reports ODE Refinement effect (Amortized -> Refined) on Standard, Masked-SOZ, AND Masked-ROI (20mm).
+  - Evaluates Virtual Resection consistently for both Full Hybrid ODE (res=True + adaptive tau)
+    and Pure Epileptor core (res=False), and uses centered ictal_node_activity() for v2 BlackBox ODE.
 """
 
 from __future__ import annotations
@@ -104,39 +106,51 @@ def simulate_virtual_resection(
     w_norm: torch.Tensor,
     x0_hat: torch.Tensor,
     resect_regions: torch.Tensor,
+    pt: dict,
     is_hybrid: bool,
+    use_residual: bool = False,
+    use_adaptive_tau: bool = False,
+    legacy_bb: bool = False,
 ) -> float:
     """
     Counterfactual Virtual Resection:
+      - Computes patient-specific tau_scale on the intact connectome encoder first (if enabled).
       - Zeroes structural connections to/from resect_regions and clamps resected x0 = -2.55.
-      - For HybridEpileptorODE, uses pure physical Epileptor bifurcation dynamics (use_residual=False)
-        with learned K so residual spread networks do not artificially saturate cured patients.
       - Measures mean ictal excess activity over [0s, +55s] in the top-3 non-resected regions.
     """
-    w_vr = w_norm.clone()
-    w_vr[resect_regions, :] = 0.0
-    w_vr[:, resect_regions] = 0.0
-    w_vr_keep = w_vr.clone()
-
     if is_hybrid:
-        model = model_cls(w_norm=w_vr.clone(), use_residual=False)
+        model = model_cls(w_norm=w_norm.clone(), use_residual=use_residual)
     else:
-        model = model_cls(w_norm=w_vr.clone())
+        model = model_cls(w_norm=w_norm.clone())
     model.load_state_dict(state_dict, strict=False)
-    model.W.copy_(w_vr_keep)
-    if is_hybrid:
-        model.deg.copy_(w_vr_keep.sum(dim=1))
     model.eval()
 
-    x0_vr = x0_hat.clone().unsqueeze(0)
-    x0_vr[:, resect_regions] = -2.55
-    x_init = torch.full((1, w_norm.shape[0]), M.X_PREICTAL_START)
-    z_init = torch.full((1, w_norm.shape[0]), M.Z_PREICTAL_START)
-
     with torch.no_grad():
-        x_traj = model.integrate(x0_vr, x_init, z_init)
-        act = M.ictal_readout_activation(x_traj[:, 0, :])
-        excess = torch.clamp(act, min=0.0)
+        tau_mean = None
+        if use_adaptive_tau:
+            env_obs_list = [w[pt["good_mask"]] for w in pt["sz_wins"]]
+            g_obs_list = [pt["G"][pt["good_mask"]]] * len(env_obs_list)
+            _, _, _, _, (tau_scale, _) = model.encoder(env_obs_list, g_obs_list)
+            tau_mean = tau_scale.mean(dim=0, keepdim=True)
+
+        w_vr = w_norm.clone()
+        w_vr[resect_regions, :] = 0.0
+        w_vr[:, resect_regions] = 0.0
+        model.W.copy_(w_vr)
+        if is_hybrid:
+            model.deg.copy_(w_vr.sum(dim=1))
+
+        x0_vr = x0_hat.clone().unsqueeze(0)
+        x0_vr[:, resect_regions] = -2.55
+        x_init = torch.full((1, w_norm.shape[0]), M.X_PREICTAL_START)
+        z_init = torch.full((1, w_norm.shape[0]), M.Z_PREICTAL_START)
+
+        x_traj = model.integrate(x0_vr, x_init, z_init, tau_scale=tau_mean)
+        if legacy_bb:
+            excess = torch.clamp(M.ictal_readout_activation(x_traj[:, 0, :]), min=0.0)
+        else:
+            excess = model.ictal_node_activity(x_traj[:, 0, :])
+
         non_res = ~resect_regions
         if not non_res.any():
             return 0.0
@@ -144,7 +158,7 @@ def simulate_virtual_resection(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate v8.1 LOPO folds + retrained connectome ablations.")
+    parser = argparse.ArgumentParser(description="Evaluate v8.2 LOPO folds + retrained connectome ablations.")
     parser.add_argument("--fold-dir", type=str, default="./outputs/lopo_folds_v4")
     parser.add_argument("--dist-dir", type=str, default="./outputs/lopo_folds_v4_distance")
     parser.add_argument("--rand-dir", type=str, default="./outputs/lopo_folds_v4_random")
@@ -170,7 +184,7 @@ def main() -> None:
         lines.append(msg)
 
     log("=" * 88)
-    log(f"PHASE 4 (v8.1 FINAL): FULL LOPO STATISTICAL EVALUATION ({fold_dir})")
+    log(f"PHASE 4 (v8.2 FINAL): FULL LOPO STATISTICAL EVALUATION ({fold_dir})")
     log("=" * 88)
 
     for pt in patients:
@@ -217,10 +231,12 @@ def main() -> None:
         bb_roi_r = fold["bb_masked_roi"]["x0_refined"].numpy()
 
         hyb_r = fold["hyb_std"]["x0_refined"].numpy()
-        hyb_amort_r = fold["hyb_std"]["x0_amortized"].numpy()
+        hyb_amort_r = fold["hyb_std"].get("x0_amortized", fold["hyb_std"]["x0_refined"]).numpy()
         hyb_c = fold["hyb_std"]["contact_scores"].numpy()
         hyb_msk_r = fold["hyb_masked"]["x0_refined"].numpy()
+        hyb_msk_amort_r = fold["hyb_masked"].get("x0_amortized", fold["hyb_masked"]["x0_refined"]).numpy()
         hyb_roi_r = fold["hyb_masked_roi"]["x0_refined"].numpy()
+        hyb_roi_amort_r = fold["hyb_masked_roi"].get("x0_amortized", fold["hyb_masked_roi"]["x0_refined"]).numpy()
         n_mroi_ch = int(fold["hyb_masked_roi"]["n_obs_contacts"])
         mroi_valid = n_mroi_ch >= args.min_mroi_contacts
 
@@ -255,13 +271,21 @@ def main() -> None:
         sb_enc = surgical_biomarkers(enc_r, is_x0=True)
         sb_vep = surgical_biomarkers(vep_r, is_x0=True)
 
-        vr_hyb = simulate_virtual_resection(
+        vr_hyb_phys = simulate_virtual_resection(
             M.HybridEpileptorODE, fold["hybrid_state_dict"], w_real,
-            fold["hyb_std"]["x0_refined"], res_r_t, is_hybrid=True
+            fold["hyb_std"]["x0_refined"], res_r_t, pt=pt,
+            is_hybrid=True, use_residual=False, use_adaptive_tau=False
         )
+        vr_hyb_full = simulate_virtual_resection(
+            M.HybridEpileptorODE, fold["hybrid_state_dict"], w_real,
+            fold["hyb_std"]["x0_refined"], res_r_t, pt=pt,
+            is_hybrid=True, use_residual=True, use_adaptive_tau=True
+        )
+        is_new_bb = (fold.get("bb_version") == "v2_centered")
         vr_bb = simulate_virtual_resection(
             M.PureBlackBoxGNN_ODE, fold["bb_state_dict"], w_real,
-            fold["bb_std"]["x0_refined"], res_r_t, is_hybrid=False
+            fold["bb_std"]["x0_refined"], res_r_t, pt=pt,
+            is_hybrid=False, use_residual=False, use_adaptive_tau=is_new_bb, legacy_bb=not is_new_bb
         )
 
         dist_p = dist_dir / f"fold_{sub}.pt"
@@ -326,6 +350,7 @@ def main() -> None:
             "VEP_msk_auc": safe_auc(soz_r, vep_msk_r), "VEP_msk_ap": safe_ap(soz_r, vep_msk_r),
             "Enc_msk_auc": safe_auc(soz_r, enc_msk_r), "Enc_msk_ap": safe_ap(soz_r, enc_msk_r),
             "BB_msk_auc": safe_auc(soz_r, bb_msk_r), "BB_msk_ap": safe_ap(soz_r, bb_msk_r),
+            "Hyb_msk_amort_auc": safe_auc(soz_r, hyb_msk_amort_r),
             "Hyb_msk_auc": safe_auc(soz_r, hyb_msk_r), "Hyb_msk_ap": safe_ap(soz_r, hyb_msk_r),
             "EI_mroi_auc": safe_auc(soz_r, ei_roi_r) if mroi_valid else float("nan"),
             "EI_mroi_ap": safe_ap(soz_r, ei_roi_r) if mroi_valid else float("nan"),
@@ -335,6 +360,7 @@ def main() -> None:
             "Enc_mroi_ap": safe_ap(soz_r, enc_roi_r) if mroi_valid else float("nan"),
             "BB_mroi_auc": safe_auc(soz_r, bb_roi_r) if mroi_valid else float("nan"),
             "BB_mroi_ap": safe_ap(soz_r, bb_roi_r) if mroi_valid else float("nan"),
+            "Hyb_mroi_amort_auc": safe_auc(soz_r, hyb_roi_amort_r) if mroi_valid else float("nan"),
             "Hyb_mroi_auc": safe_auc(soz_r, hyb_roi_r) if mroi_valid else float("nan"),
             "Hyb_mroi_ap": safe_ap(soz_r, hyb_roi_r) if mroi_valid else float("nan"),
             "Hyb_dist_auc": d_std,
@@ -347,7 +373,8 @@ def main() -> None:
             "Hyb_resid_top3": sb_hyb["resid_top3"],
             "Hyb_resid_excess": sb_hyb["resid_excess"],
             "Hyb_neg_margin": sb_hyb["neg_margin"],
-            "Hyb_vr_resid": vr_hyb,
+            "Hyb_vr_resid": vr_hyb_phys,
+            "Hyb_vr_full_resid": vr_hyb_full,
             "Hyb_max_far_x0": hyb_max_far,
             "Hyb_n_above_far": hyb_n_above_far,
             "BB_resid_max": sb_bb["resid_max"],
@@ -368,13 +395,23 @@ def main() -> None:
     log(
         f"Waveform corr(y_hat, y_obs) | Hybrid={df['hyb_wave_corr'].mean():.3f} (med={df['hyb_wave_corr'].median():.3f}), "
         f"BlackBox={df['bb_wave_corr'].mean():.3f}, PureVEP={df['vep_wave_corr'].mean():.3f} "
-        f"| p(Hyb>BB)={p_wave_bb:.2e}, p(Hyb>VEP)={p_wave_vep:.2e}"
+        f"| p(Hyb vs BB)={p_wave_bb:.2e}, p(Hyb vs VEP)={p_wave_vep:.2e}"
     )
 
-    p_ref = paired_wilcoxon_two_sided(df["Hyb_reg_auc"].to_numpy(), df["Hyb_amort_auc"].to_numpy())
+    p_ref_std = paired_wilcoxon_two_sided(df["Hyb_reg_auc"].to_numpy(), df["Hyb_amort_auc"].to_numpy())
+    p_ref_msk = paired_wilcoxon_two_sided(df["Hyb_msk_auc"].to_numpy(), df["Hyb_msk_amort_auc"].to_numpy())
+    p_ref_roi = paired_wilcoxon_two_sided(df["Hyb_mroi_auc"].to_numpy(), df["Hyb_mroi_amort_auc"].to_numpy())
     log(
-        f"ODE Refinement Effect       | Amortized={df['Hyb_amort_auc'].mean():.3f} (Imp={df['Hyb_amort_imp_auc'].mean():.3f}) "
-        f"-> Refined={df['Hyb_reg_auc'].mean():.3f} (Imp={df['Hyb_imp_auc'].mean():.3f}) | p_2sided={p_ref:.3e}"
+        f"ODE Refine (Std N={len(df)})       | Amortized={df['Hyb_amort_auc'].mean():.3f} (Imp={df['Hyb_amort_imp_auc'].mean():.3f}) "
+        f"-> Refined={df['Hyb_reg_auc'].mean():.3f} (Imp={df['Hyb_imp_auc'].mean():.3f}) | p_2sided={p_ref_std:.3e}"
+    )
+    log(
+        f"ODE Refine (Masked-SOZ)     | Amortized={df['Hyb_msk_amort_auc'].mean():.3f} "
+        f"-> Refined={df['Hyb_msk_auc'].mean():.3f} | p_2sided={p_ref_msk:.3e}"
+    )
+    log(
+        f"ODE Refine (Masked-ROI 20mm)| Amortized={df['Hyb_mroi_amort_auc'].mean():.3f} "
+        f"-> Refined={df['Hyb_mroi_auc'].mean():.3f} | p_2sided={p_ref_roi:.3e}"
     )
 
     def summarize_cohort(sub_df: pd.DataFrame, label: str) -> dict[str, Any]:
@@ -434,8 +471,9 @@ def main() -> None:
             ("Hybrid: Distant (>25mm) Max x0", "Hyb_max_far_x0"),
             ("Hybrid: Residual Excess (> -2.06)", "Hyb_resid_excess"),
             ("Hybrid: Residual Non-Resected Top3 x0", "Hyb_resid_top3"),
-            ("Hybrid: Virtual Resection Activity", "Hyb_vr_resid"),
-            ("BlackBox: Virtual Resection Activity", "BB_vr_resid"),
+            ("Hybrid: VR Activity (Pure Epileptor)", "Hyb_vr_resid"),
+            ("Hybrid: VR Activity (Full Hybrid ODE)", "Hyb_vr_full_resid"),
+            ("BlackBox: VR Activity", "BB_vr_resid"),
             ("EncoderOnly: Residual Non-Resected Max", "Enc_resid_max"),
             ("Pure VEP: Residual Non-Resected Max", "VEP_resid_max"),
         ]:
@@ -536,7 +574,7 @@ def main() -> None:
     e34_best = df[(df["engel_fail_34"] == 1)].sort_values(["Hyb_reg_auc", "Hyb_vr_resid", "Hyb_n_above_far"], ascending=[False, False, False]).head(5)
     log("\n  [Top Engel I Candidates (clean resection + low VR + strong wave fit)]")
     log(e1_best[cols_show].to_string(index=False))
-    log("\n  [Top Engel III-IV Candidates (non-resected distant focus + high VR)]")
+    log("\n  [Top Engel III-IV Candidates (non-resected focus + high VR)]")
     log(e34_best[cols_show].to_string(index=False))
 
     out_dir = Path("./outputs")
